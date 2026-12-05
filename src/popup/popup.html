@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Word Lens</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="/icons/icon-32.png" width="24" height="24" alt="" />
+      <h1>Word Lens</h1>
+    </header>
+    <label class="row">
+      <span>Show on web pages</span>
+      <input type="checkbox" id="enabled" class="switch" />
+    </label>
+    <label class="row" id="site-row">
+      <span>Show on <b id="host">this site</b></span>
+      <input type="checkbox" id="site" class="switch" />
+    </label>
+    <p id="site-note" class="note" hidden>Word Lens can’t run on this page.</p>
+    <button id="scan" type="button" class="primary">Start scan mode on this page</button>
+    <button id="settings" type="button">Settings &amp; AI profiles</button>
+    <p class="note">Click the circle to scan · right-drag it to move · Esc to stop<br />Shortcut: <kbd id="shortcut">Alt+Shift+W</kbd></p>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

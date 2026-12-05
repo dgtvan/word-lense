@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Word Lens settings</title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icons/icon-48.png" width="36" height="36" alt="" />
+        <div>
+          <h1>Word Lens</h1>
+          <p class="sub">Select any area of a page and get an explanation of the words in it.</p>
+        </div>
+      </header>
+
+      <section>
+        <h2>How to use</h2>
+        <ul class="howto">
+          <li><b>Click</b> the floating circle to start scan mode, then <b>drag</b> over any word, sentence or image.</li>
+          <li><b>Right-click and drag</b> the circle to move it. It stays in the same place on every site.</li>
+          <li>Press <kbd>Esc</kbd> or click the circle again to stop. Keyboard shortcut: <kbd id="shortcut">Alt+Shift+W</kbd>
+            (<a href="#" id="shortcut-link">change</a>).</li>
+        </ul>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>AI profiles</h2>
+          <div class="add">
+            <span>Add:</span>
+            <button type="button" data-add="gemini">Gemini API</button>
+            <button type="button" data-add="builtin">Built-in AI</button>
+            <button type="button" data-add="ocr">OCR library</button>
+          </div>
+        </div>
+        <p class="hint">
+          Each lookup tries the profiles from top to bottom. First, profiles that can read images (Gemini, built-in AI)
+          read and explain the selection. If none of them works, the OCR library reads the text and the profiles are
+          tried again to explain it. Drag <span class="grip-demo">⠿</span> to reorder.
+        </p>
+        <ol id="profiles" class="profiles"></ol>
+        <p id="no-profiles" class="empty" hidden>No profiles yet. Add one above.</p>
+        <div id="builtin-status" class="status-box"></div>
+      </section>
+
+      <section>
+        <h2>Explanations</h2>
+        <label class="field inline">
+          <span>Explain in</span>
+          <select id="explain-language"></select>
+        </label>
+        <p class="hint">More languages will be added later.</p>
+      </section>
+
+      <section>
+        <h2>Where it shows</h2>
+        <label class="field inline">
+          <input type="checkbox" id="enabled" />
+          <span>Show the circle on web pages</span>
+        </label>
+        <h3>Hidden on these sites</h3>
+        <ul id="sites" class="sites"></ul>
+        <p id="no-sites" class="empty">None.</p>
+        <form id="add-site" class="add-site">
+          <input id="site-input" type="text" placeholder="e.g. mail.google.com" spellcheck="false" />
+          <button type="submit">Hide on site</button>
+        </form>
+        <p class="hint">You can also hide it from the toolbar button while on a site.</p>
+      </section>
+
+      <section>
+        <h2>Circle position</h2>
+        <button type="button" id="reset-position">Reset circle position</button>
+      </section>
+    </main>
+
+    <template id="profile-tpl">
+      <li class="profile" draggable="false">
+        <div class="row">
+          <span class="grip" title="Drag to reorder" draggable="true">⠿</span>
+          <input type="checkbox" class="enabled" title="Turn this profile on or off" />
+          <div class="info">
+            <div class="name"></div>
+            <div class="type"></div>
+          </div>
+          <div class="actions">
+            <button type="button" class="test">Test</button>
+            <button type="button" class="edit">Edit</button>
+            <button type="button" class="up" title="Move up" aria-label="Move up">↑</button>
+            <button type="button" class="down" title="Move down" aria-label="Move down">↓</button>
+            <button type="button" class="delete" title="Delete" aria-label="Delete">🗑</button>
+          </div>
+        </div>
+        <div class="result" hidden></div>
+        <form class="editor" hidden></form>
+      </li>
+    </template>
+    <script type="module" src="./options.ts"></script>
+  </body>
+</html>

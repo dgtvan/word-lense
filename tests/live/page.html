@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Word Lens live test page</title>
+    <style>
+      body { font: 20px/1.7 Georgia, 'Yu Gothic', serif; max-width: 820px; margin: 30px auto; padding: 0 20px; color: #111; }
+      p { margin: 0 0 18px; }
+      canvas { display: block; margin: 0 0 18px; }
+    </style>
+  </head>
+  <body>
+    <p lang="fr">Le marché asiatique a connu une <span id="fr-word">dégringolade</span> spectaculaire ce matin.</p>
+    <p lang="fr">Quand nous étions jeunes, nous <span id="fr-inflected">allions</span> à la plage chaque été.</p>
+    <p lang="de">Nach dem Sieg spürte er ein wenig <span id="de-word">Schadenfreude</span> gegenüber seinem Rivalen.</p>
+    <p lang="es"><span id="es-sentence">Más vale tarde que nunca.</span></p>
+    <p lang="ja">朝の森で<span id="ja-word">木漏れ日</span>がとても美しかった。</p>
+    <p lang="vi"><span id="vi-sentence">Có công mài sắt, có ngày nên kim.</span></p>
+    <p lang="en">After weeks of rain, the sunny weekend was a real <span id="en-idiom">silver lining</span> for the farmers.</p>
+    <canvas id="img-word" width="420" height="80"></canvas>
+    <script>
+      const g = document.getElementById('img-word').getContext('2d');
+      g.fillStyle = '#fdf6e3'; g.fillRect(0, 0, 420, 80);
+      g.fillStyle = '#222'; g.font = 'italic bold 42px Georgia'; g.fillText('Fernweh', 20, 55);
+    </script>
+  </body>
+</html>

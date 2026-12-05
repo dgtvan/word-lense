@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Word Lens test page</title>
+    <style>
+      body { font: 20px/1.6 Georgia, serif; max-width: 760px; margin: 40px auto; padding: 0 20px; color: #111; }
+      h1 { font-size: 30px; }
+      .tall { height: 1800px; background: linear-gradient(#fff, #eef); }
+      #scroller { height: 160px; overflow: auto; border: 1px solid #ccc; margin: 20px 0; }
+      #scroller p { margin: 0 0 400px; }
+    </style>
+  </head>
+  <body>
+    <h1>Économie</h1>
+    <p id="para">Le marché asiatique a connu une <span id="target">dégringolade</span> spectaculaire ce matin, surprenant les investisseurs.</p>
+    <p>Image ci-dessous (le texte est dessiné, ce n'est pas du texte HTML) :</p>
+    <canvas id="img" width="600" height="90"></canvas>
+    <div id="scroller"><p>Zone défilante interne.</p><p>Fin de la zone.</p></div>
+    <button id="open-dialog">Ouvrir une fenêtre</button>
+    <dialog id="dlg"><p>Fenêtre modale de la page</p><button id="close-dialog">Fermer</button></dialog>
+    <div class="tall"></div>
+    <script>
+      const c = document.getElementById('img').getContext('2d');
+      c.fillStyle = '#fff'; c.fillRect(0, 0, 600, 90);
+      c.fillStyle = '#000'; c.font = 'bold 44px Arial'; c.fillText('serendipity', 20, 60);
+      document.getElementById('open-dialog').onclick = () => document.getElementById('dlg').showModal();
+      document.getElementById('close-dialog').onclick = () => document.getElementById('dlg').close();
+      window.pageContextMenus = 0;
+      document.addEventListener('contextmenu', () => window.pageContextMenus++);
+    </script>
+  </body>
+</html>
