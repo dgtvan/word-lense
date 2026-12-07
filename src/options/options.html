@@ -18,7 +18,9 @@
       <section>
         <h2>How to use</h2>
         <ul class="howto">
-          <li><b>Click</b> the floating circle to start scan mode, then <b>drag</b> over any word, sentence or image.</li>
+          <li id="howto-hold" hidden><b>Hold <kbd class="hold-key-name">Ctrl</kbd></b> and <b>drag</b> over any word, sentence or image.
+            Let go of <kbd class="hold-key-name">Ctrl</kbd> to stop. Clicking the floating circle also starts and stops scan mode.</li>
+          <li id="howto-click"><b>Click</b> the floating circle to start scan mode, then <b>drag</b> over any word, sentence or image.</li>
           <li><b>Right-click and drag</b> the circle to move it. It stays in the same place on every site.</li>
           <li>Press <kbd>Esc</kbd> or click the circle again to stop. Keyboard shortcut: <kbd id="shortcut">Alt+Shift+W</kbd>
             (<a href="#" id="shortcut-link">change</a>).</li>
@@ -52,6 +54,46 @@
           <select id="explain-language"></select>
         </label>
         <p class="hint">More languages will be added later.</p>
+        <label class="field inline">
+          <input type="checkbox" id="show-translation" />
+          <span>Show a translation into</span>
+          <select id="translate-language"></select>
+        </label>
+        <p class="hint">Adds a Translation section to the card: the selected text in the language you read most easily.</p>
+      </section>
+
+      <section>
+        <h2>Scan mode</h2>
+        <label class="field inline">
+          <span>Start scan mode by</span>
+          <select id="scan-trigger">
+            <option value="click">Clicking the circle</option>
+            <option value="hold">Holding a key</option>
+          </select>
+        </label>
+        <div class="field inline" id="hold-key-row" hidden>
+          <span>Keys to hold</span>
+          <kbd id="hold-keys" class="shortcut" aria-live="polite">Ctrl</kbd>
+          <button type="button" id="record-keys">Change</button>
+        </div>
+        <p class="hint recording" id="record-hint" hidden>
+          Press and hold the keys you want, then let go. Esc cancels.
+        </p>
+        <p class="hint" id="record-note" hidden></p>
+        <p class="hint" id="scan-trigger-hint"></p>
+      </section>
+
+      <section>
+        <h2>Appearance</h2>
+        <label class="field inline">
+          <span>Theme</span>
+          <select id="theme">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+            <option value="system">Same as the browser</option>
+          </select>
+        </label>
+        <p class="hint">Colours of the circle and the result card on web pages.</p>
       </section>
 
       <section>

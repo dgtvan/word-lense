@@ -26,6 +26,16 @@ function str(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+/** True when two strings differ only in case, spacing, quotes or end punctuation. */
+function sameText(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[\s"'“”‘’«».,!?;:。！？…]+/g, ' ')
+      .trim();
+  return norm(a) === norm(b);
+}
+
 function inferKind(text: string): LookupKind {
   if (!text) return 'none';
   const words = text.split(/\s+/).filter(Boolean).length;
@@ -64,9 +74,10 @@ export function normalizeResult(raw: unknown): LookupResult {
     translation: str(o.translation),
     meaningInContext: str(o.meaningInContext),
     example: str(o.example),
-    exampleTranslation: str(o.exampleTranslation),
     keyWords,
   };
+  // When the text is already in the reader's language, models often echo it back as its own translation.
+  if (sameText(result.translation, result.text)) result.translation = '';
   if (result.kind !== 'none' && !result.definition && !result.translation && !result.meaningInContext) {
     throw new ProviderError('bad-response', 'The AI answer had no explanation in it.');
   }

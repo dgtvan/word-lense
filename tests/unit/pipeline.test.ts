@@ -5,7 +5,7 @@ import type { LookupResult, Profile } from '../../src/shared/types';
 
 const result = (text: string): LookupResult => ({
   kind: 'word', text, headword: text, language: 'French', languageCode: 'fr', pronunciation: '', partOfSpeech: 'noun',
-  definition: `def of ${text}`, translation: '', meaningInContext: '', example: '', exampleTranslation: '', keyWords: [],
+  definition: `def of ${text}`, translation: '', meaningInContext: '', example: '', keyWords: [],
 });
 
 const gemini = (id: string, enabled = true): Profile => ({ id, type: 'gemini', name: id, enabled, apiKey: 'k', model: 'm' });
@@ -39,7 +39,7 @@ function fakeProviders(b: Behaviour) {
   return { providers, calls };
 }
 
-const base = { cooldowns: {}, images: 'img', lang: 'en', now: () => 1_000_000 };
+const base = { cooldowns: {}, images: 'img', lang: { explain: 'en', translate: 'vi' }, now: () => 1_000_000 };
 
 describe('runLookup', () => {
   it('uses the first image profile that works', async () => {

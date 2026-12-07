@@ -1,10 +1,17 @@
+import { DEFAULT_SHORTCUT, validShortcut } from './shortcut';
 import type { Cooldowns, Profile, Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   hiddenSites: [],
   explainLanguage: 'en',
+  translateLanguage: 'vi',
+  showTranslation: false,
+  theme: 'dark',
+  scanTrigger: 'click',
+  holdKeys: DEFAULT_SHORTCUT,
   circlePosition: null,
+  cardSize: null,
 };
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest';
@@ -20,9 +27,15 @@ export function defaultProfiles(): Profile[] {
   ];
 }
 
+/** Stored settings over the defaults, with anything unusable replaced by its default. */
+export function withDefaults(stored: unknown): Settings {
+  const s = { ...DEFAULT_SETTINGS, ...(stored as Partial<Settings> | undefined) };
+  return { ...s, holdKeys: validShortcut(s.holdKeys) };
+}
+
 export async function getSettings(): Promise<Settings> {
   const { settings } = await chrome.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...(settings as Partial<Settings> | undefined) };
+  return withDefaults(settings);
 }
 
 export async function updateSettings(patch: Partial<Settings>): Promise<Settings> {

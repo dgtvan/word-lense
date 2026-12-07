@@ -3,6 +3,7 @@ import { BUSY_RETRY_DELAYS_MS, geminiError, geminiExplainText, geminiListModels,
 import type { GeminiProfile } from '../../src/shared/types';
 
 const profile: GeminiProfile = { id: 'g', type: 'gemini', name: 'g', enabled: true, apiKey: 'KEY', model: 'models/gemini-flash-latest' };
+const LANGS = { explain: 'English', translate: 'Vietnamese' };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -41,7 +42,7 @@ describe('gemini', () => {
       json(200, { candidates: [{ content: { parts: [{ text: '{"kind":"word","text":"chat","definition":"cat"}' }] } }] }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    const r = await geminiExplainText(profile, { text: 'chat', context: 'le chat dort' }, 'English', new AbortController().signal);
+    const r = await geminiExplainText(profile, { text: 'chat', context: 'le chat dort' }, LANGS, new AbortController().signal);
     expect(r.definition).toBe('cat');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent');
@@ -58,7 +59,7 @@ describe('gemini', () => {
     const ok = json(200, { candidates: [{ content: { parts: [{ text: '{"kind":"word","text":"chat","definition":"cat"}' }] } }] });
     const fetchMock = vi.fn().mockResolvedValueOnce(busy()).mockResolvedValueOnce(busy()).mockResolvedValueOnce(ok);
     vi.stubGlobal('fetch', fetchMock);
-    const pending = geminiExplainText(profile, { text: 'chat', context: 'le chat dort' }, 'English', new AbortController().signal);
+    const pending = geminiExplainText(profile, { text: 'chat', context: 'le chat dort' }, LANGS, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(BUSY_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0));
     expect((await pending).definition).toBe('cat');
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -69,13 +70,13 @@ describe('gemini', () => {
     vi.useFakeTimers();
     const busy = vi.fn(async () => json(503, { error: { code: 503, status: 'UNAVAILABLE', message: 'high demand' } }));
     vi.stubGlobal('fetch', busy);
-    const pending = geminiExplainText(profile, { text: 'chat', context: '' }, 'English', new AbortController().signal).catch((e) => e);
+    const pending = geminiExplainText(profile, { text: 'chat', context: '' }, LANGS, new AbortController().signal).catch((e) => e);
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await pending).code).toBe('unavailable');
     expect(busy).toHaveBeenCalledTimes(BUSY_RETRY_DELAYS_MS.length + 1);
     const rejected = vi.fn(async () => json(400, { error: { code: 400, message: 'API key not valid', details: [{ reason: 'API_KEY_INVALID' }] } }));
     vi.stubGlobal('fetch', rejected);
-    expect((await geminiExplainText(profile, { text: 'chat', context: '' }, 'English', new AbortController().signal).catch((e) => e)).code).toBe('auth');
+    expect((await geminiExplainText(profile, { text: 'chat', context: '' }, LANGS, new AbortController().signal).catch((e) => e)).code).toBe('auth');
     expect(rejected).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });

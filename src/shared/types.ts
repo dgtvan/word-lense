@@ -38,6 +38,11 @@ export interface Rect {
   height: number;
 }
 
+export type Theme = 'dark' | 'light' | 'system';
+
+/** How scan mode starts: holding a key combination (released = stop), or only by clicking the circle. */
+export type ScanTrigger = 'hold' | 'click';
+
 export interface Settings {
   /** Master switch: show the circle on web pages. */
   enabled: boolean;
@@ -45,8 +50,31 @@ export interface Settings {
   hiddenSites: string[];
   /** Language code that explanations are written in. Only "en" in v1. */
   explainLanguage: string;
+  /** Language code the Translation section translates into: the reader's most comfortable language. */
+  translateLanguage: string;
+  /** Show the Translation section on the card. */
+  showTranslation: boolean;
+  /** Colours of the circle and card. "system" follows the browser's light/dark setting. */
+  theme: Theme;
+  /** "hold": scan mode lasts while holdKeys are held (the circle still toggles it). "click": the circle only. */
+  scanTrigger: ScanTrigger;
+  /** The key combination held for scan mode; see shared/shortcut.ts for the key names. */
+  holdKeys: string[];
   /** Circle centre as a fraction of the viewport (0..1), shared by all sites. Null = default spot. */
   circlePosition: Point | null;
+  /**
+   * The largest the result card gets, in CSS pixels, as the reader last resized it; shared by all
+   * sites. The card is smaller when its content is, and scrolls when the content is bigger. Null = default.
+   */
+  cardSize: { width: number; height: number } | null;
+}
+
+/** Language codes a lookup is written in. */
+export interface Langs {
+  /** Explanations, definitions and examples. */
+  explain: string;
+  /** The Translation field. */
+  translate: string;
 }
 
 export type LookupKind = 'word' | 'phrase' | 'sentence' | 'none';
@@ -70,7 +98,6 @@ export interface LookupResult {
   translation: string;
   meaningInContext: string;
   example: string;
-  exampleTranslation: string;
   keyWords: KeyWord[];
 }
 

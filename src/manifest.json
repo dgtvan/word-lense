@@ -35,6 +35,12 @@
       "run_at": "document_idle"
     }
   ],
+  "web_accessible_resources": [
+    {
+      "resources": ["cursors/scan.png"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ],
   "commands": {
     "toggle-scan": {
       "suggested_key": { "default": "Alt+Shift+W" },

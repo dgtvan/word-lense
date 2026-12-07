@@ -16,6 +16,9 @@ const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const stamp = new Date().toISOString().replace(/:\d\d\.\d+Z$/, 'Z').replace('T', '-').replace(':', '');
 const outDir = resolve(root, 'test-results', 'regression', stamp);
+// Vitest loads its runner twice and finds no tests when the working directory has a lowercase
+// Windows drive letter (VS Code opens folders as "d:\..."), so child processes get "D:\...".
+const childCwd = root.replace(/^[a-z]:/, (d) => d.toUpperCase());
 mkdirSync(outDir, { recursive: true });
 
 const edgeInstalled = [
@@ -59,7 +62,7 @@ function run(suite) {
   return new Promise((done) => {
     const log = createWriteStream(resolve(outDir, `${suite.evidence ?? suite.name.toLowerCase().replace(/\W+/g, '-')}.log`));
     const env = { ...process.env, ...(suite.evidence ? { EVIDENCE_DIR: resolve(outDir, suite.evidence) } : {}) };
-    const child = spawn([suite.cmd, ...(suite.args ?? [])].join(' '), { cwd: root, env, shell: true });
+    const child = spawn([suite.cmd, ...(suite.args ?? [])].join(' '), { cwd: childCwd, env, shell: true });
     const tee = (d) => {
       process.stdout.write(d);
       log.write(d);

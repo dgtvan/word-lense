@@ -20,7 +20,7 @@ const wordAnswer = {
   definition: 'a sudden, steep fall or collapse, especially of prices or values',
   translation: 'collapse, tumble',
   meaningInContext: 'Here it means the Asian market dropped sharply and suddenly this morning.',
-  example: 'Les prix ont connu une dégringolade.', exampleTranslation: 'Prices took a tumble.', keyWords: [],
+  example: 'Les prix ont connu une dégringolade.', keyWords: [],
 };
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url.startsWith('/page')) {
@@ -69,6 +69,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // ---- browser ------------------------------------------------------------------------------------
 const { context, sw, extId, browserVersion } = await launchExtension({ edge: useEdge, headless });
 const { results, step } = createSteps();
+const normalize = (t) => (t ?? '').replace(/\s+/g, ' ').trim();
 const shot = (page, name) => page.screenshot({ path: resolve(out, name) });
 
 await step('default profiles are created on install', async () => {
@@ -138,6 +139,15 @@ await step('left click starts scan mode', async () => {
   await circle.click();
   await overlay.waitFor({ state: 'visible' });
   assert.match(await circle.getAttribute('class'), /active/);
+  const cursor = await overlay.evaluate((e) => getComputedStyle(e).cursor);
+  assert.match(cursor, /chrome-extension:\/\/[a-z]+\/cursors\/scan\.png"?\)? 2 0, default/, `scan cursor is ${cursor}`);
+  const img = await page.evaluate(async (url) => {
+    const i = new Image();
+    i.src = url;
+    await i.decode();
+    return [i.naturalWidth, i.naturalHeight];
+  }, cursor.match(/url\("?([^")]+)/)[1]);
+  assert.deepEqual(img, [96, 96], 'cursor image did not load');
   await shot(page, '03-scan-mode.png');
 });
 
@@ -167,6 +177,7 @@ await step('selecting a word shows the definition card next to the circle (Gemin
   assert.match(await card.textContent(), /sudden, steep fall/);
   assert.match(await card.textContent(), /\/de\.ɡʁɛ̃\.ɡɔ\.lad\//);
   assert.ok(await card.locator('.speak').count(), 'no pronunciation button');
+  assert.doesNotMatch(await card.textContent(), /Translation/, 'Translation is shown although it is off by default');
   const cb = await card.boundingBox();
   const ci = await circle.boundingBox();
   const gap = Math.min(Math.abs(cb.x + cb.width - ci.x), Math.abs(ci.x + ci.width - cb.x));
@@ -175,8 +186,97 @@ await step('selecting a word shows the definition card next to the circle (Gemin
   assert.equal(req.key, 'TEST-KEY');
   const imgs = req.parts.filter((p) => p.inlineData);
   assert.equal(imgs.length, 2);
+  assert.match(req.parts.at(-1).text, /natural Vietnamese translation/, 'translation not asked in Vietnamese');
   imgs.forEach((p, i) => writeFileSync(resolve(out, `04-sent-to-ai-image-${i + 1}.png`), Buffer.from(p.inlineData.data, 'base64')));
   await shot(page, '04-word-result.png');
+});
+
+await step('the card can be resized from its corner; the size is remembered and the card shrinks to short content or scrolls long content', async () => {
+  const grip = page.locator('word-lens-root .resize');
+  const body = page.locator('word-lens-root .card-body');
+  const stored = async () => (await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings)).cardSize;
+  const dragGrip = async (dx, dy) => {
+    const g = await grip.boundingBox();
+    const corner = await grip.getAttribute('data-corner');
+    const sx = corner.endsWith('l') ? -1 : 1;
+    const sy = corner.startsWith('t') ? -1 : 1;
+    await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g.x + g.width / 2 + sx * dx, g.y + g.height / 2 + sy * dy, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+  };
+  assert.equal(await stored(), null, 'card size stored before any resize');
+  assert.match(await grip.getAttribute('data-corner'), /^[tb][lr]$/);
+  const before = await card.boundingBox();
+
+  // Wider and much taller than the content: the width is used, the height shrinks back to the content.
+  await dragGrip(160, 600);
+  const big = await stored();
+  assert.ok(Math.abs(big.width - (before.width + 160)) <= 2, `stored width ${big.width}, expected ~${before.width + 160}`);
+  const wide = await card.boundingBox();
+  assert.ok(Math.abs(wide.width - big.width) <= 2, `card is ${wide.width} wide, max ${big.width}`);
+  assert.ok(wide.height < big.height - 20, `card did not shrink to its content (${wide.height} vs ${big.height})`);
+  assert.equal(await body.evaluate((b) => b.scrollHeight > b.clientHeight + 1), false, 'scrolls although it fits');
+  await shot(page, '04b-card-resized-wide.png');
+
+  // Smaller than the content: the card keeps the size and the content scrolls.
+  await dragGrip(-2000, -2000);
+  const small = await stored();
+  assert.deepEqual(small, { width: 220, height: 120 });
+  const tiny = await card.boundingBox();
+  assert.ok(Math.abs(tiny.width - 220) <= 2 && Math.abs(tiny.height - 120) <= 2, `card is ${tiny.width}x${tiny.height}`);
+  assert.ok(await body.evaluate((b) => b.scrollHeight > b.clientHeight), 'long content does not scroll');
+  await shot(page, '04c-card-resized-small.png');
+
+  // Remembered after a reload; double-click on the grip brings back the default size.
+  await page.reload();
+  await circle.waitFor({ state: 'visible', timeout: 10000 });
+  const vars = await page.evaluate(() => {
+    const root = document.querySelector('word-lens-root').shadowRoot.querySelector('.root');
+    return [root.style.getPropertyValue('--card-w'), root.style.getPropertyValue('--card-h')];
+  });
+  assert.deepEqual(vars, ['220px', '120px']);
+  await circle.click();
+  await dragOver(page.locator('#target'));
+  await card.locator('.word').waitFor({ timeout: 20000 });
+  assert.ok(Math.abs((await card.boundingBox()).height - 120) <= 2, 'remembered size not used after reload');
+  await grip.dblclick();
+  await page.waitForTimeout(250);
+  assert.equal(await stored(), null, 'double-click did not reset the size');
+  const reset = await card.boundingBox();
+  assert.ok(Math.abs(reset.width - before.width) <= 2, `default width ${reset.width}, was ${before.width}`);
+});
+
+await step('the circle and card are dark by default and follow the Theme setting', async () => {
+  const colours = () =>
+    page.evaluate(() => {
+      const root = document.querySelector('word-lens-root').shadowRoot;
+      const bg = (sel) => getComputedStyle(root.querySelector(sel)).backgroundColor;
+      return { card: bg('.card'), circle: bg('.circle') };
+    });
+  const isDark = (rgb) => rgb.match(/\d+/g).slice(0, 3).reduce((a, b) => a + Number(b), 0) < 200;
+  const setTheme = (theme) =>
+    sw.evaluate(async (t) => {
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, theme: t } });
+    }, theme);
+  const dark = await colours();
+  assert.ok(isDark(dark.card), `card is not dark by default: ${dark.card}`);
+  await setTheme('light');
+  try {
+    await page.waitForFunction(
+      () => document.querySelector('word-lens-root').shadowRoot.querySelector('.root').dataset.theme === 'light',
+      null,
+      { timeout: 5000 },
+    );
+    const light = await colours();
+    assert.equal(light.card, 'rgb(255, 255, 255)', `light card is ${light.card}`);
+    await shot(page, '04-word-result-light.png');
+  } finally {
+    await setTheme('dark');
+  }
+  return `dark card ${dark.card}`;
 });
 
 await step('scan mode does not shade the page', async () => {
@@ -203,6 +303,24 @@ await step('the selection box, circle and card are not in the captured image', a
     return out;
   }, geminiRequests.at(-1).parts.filter((p) => p.inlineData).map((p) => p.inlineData.data));
   assert.ok(Math.min(...corners) >= 248, `capture is tinted (min channels ${corners.join(', ')})`);
+});
+
+await step('turning on "Show a translation" in Settings adds the Translation section', async () => {
+  const setShow = (on) =>
+    sw.evaluate(async (v) => {
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, showTranslation: v } });
+    }, on);
+  await setShow(true);
+  try {
+    await page.waitForTimeout(200);
+    await dragOver(page.locator('#target'));
+    await card.locator('.section .label', { hasText: /translation/i }).waitFor({ timeout: 20000 });
+    assert.match(await card.textContent(), /collapse, tumble/);
+    await shot(page, '04a-translation-shown.png');
+  } finally {
+    await setShow(false);
+  }
 });
 
 await step('editing the text in the card looks it up again, once, with the same page context', async () => {
@@ -247,6 +365,49 @@ await step('the edited text stays editable and the caret stays in it', async () 
   await page.waitForTimeout(300);
   assert.ok(await overlay.isVisible(), 'Esc in the text field left scan mode');
   assert.ok(await card.isVisible(), 'Esc in the text field closed the card');
+});
+
+await step('with several sentences, hovering one highlights it and clicking it keeps only that one', async () => {
+  const waitIdle = () =>
+    page.waitForFunction(
+      () => !document.querySelector('word-lens-root').shadowRoot.querySelector('.card').classList.contains('busy'),
+      null,
+      { timeout: 30000 },
+    );
+  const full = 'is quite easy to do today. You start to survive on the conceptual level. And then';
+  const field = card.locator('.editable');
+  await field.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type(full);
+  await page.keyboard.press('Enter');
+  await card.locator('.editable.pickable .sent').nth(2).waitFor({ timeout: 30000 });
+  await waitIdle();
+  // Leave the field so its sentences become targets again.
+  await card.locator('.ipa-row').click({ position: { x: 1, y: 1 } });
+  const sentences = card.locator('.editable .sent');
+  assert.equal(await sentences.count(), 3);
+  await sentences.nth(1).hover();
+  await page.waitForTimeout(250);
+  const looks = await sentences.evaluateAll((els) => els.map((e) => ({ op: getComputedStyle(e).opacity, line: getComputedStyle(e).textDecorationLine })));
+  assert.match(looks[1].line, /underline/, 'the hovered sentence is not underlined');
+  assert.ok(Number(looks[0].op) < 1 && Number(looks[2].op) < 1, `the other sentences are not dimmed: ${JSON.stringify(looks)}`);
+  await shot(page, '04c-sentence-hover.png');
+
+  geminiRequests.length = 0;
+  await sentences.nth(1).click();
+  await card.locator('.restore').waitFor({ timeout: 30000 });
+  await waitIdle();
+  assert.equal(geminiRequests.length, 1, `one lookup for the picked sentence, got ${geminiRequests.length}`);
+  assert.match(geminiRequests[0].parts.at(-1).text, /You start to survive on the conceptual level\./);
+  assert.equal((await readCard(card)).head, 'You start to survive on the conceptual level.');
+  assert.equal(await card.locator('.editable.pickable').count(), 0, 'a single sentence is still offered to pick');
+  await shot(page, '04d-sentence-picked.png');
+
+  await card.locator('.restore').click();
+  assert.equal(normalize(await field.textContent()), full, 'All sentences did not bring the whole text back');
+  assert.equal(geminiRequests.length, 1, 'going back looked the text up again');
+  assert.equal(await card.locator('.restore').count(), 0);
+  return 'hover dims the others; click → 1 lookup of that sentence; All sentences restores without a lookup';
 });
 
 await step('selecting text inside an image falls back to OCR, then explains the text', async () => {
@@ -352,6 +513,105 @@ await step('clicking the circle again leaves scan mode', async () => {
   await overlay.waitFor({ state: 'hidden' });
 });
 
+await step('with "Holding a key" chosen, holding Ctrl gives scan mode until Ctrl is let go; the card stays', async () => {
+  const setSettings = (patch) =>
+    sw.evaluate(async (p) => {
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, ...p } });
+    }, patch);
+  const scanning = () => overlay.isVisible();
+  // Clicking the circle is the default: holding Ctrl does nothing until "Holding a key" is chosen.
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.down('Control');
+  await page.waitForTimeout(100);
+  assert.equal(await scanning(), false, 'Ctrl starts scan mode although "Clicking the circle" is the default');
+  await page.keyboard.up('Control');
+  await setSettings({ scanTrigger: 'hold' });
+  await page.waitForTimeout(200);
+  await page.keyboard.down('Control');
+  await overlay.waitFor({ state: 'visible' });
+  assert.match(await circle.getAttribute('class'), /active/);
+  await page.waitForTimeout(500);
+  assert.match(await page.locator('word-lens-root .hint').textContent(), /release Ctrl to stop/);
+  await dragOver(page.locator('#target'));
+  await page.keyboard.up('Control');
+  await overlay.waitFor({ state: 'hidden' });
+  await card.locator('.word').waitFor({ timeout: 20000 });
+  assert.equal(await card.locator('.word').textContent(), 'dégringolade', 'lookup was dropped when Ctrl was let go');
+  await shot(page, '08-hold-ctrl-result.png');
+  await page.keyboard.press('Escape');
+  await card.waitFor({ state: 'hidden' });
+
+  // A shortcut such as Ctrl+C is not a scan, and the overlay goes away at once.
+  await page.keyboard.down('Control');
+  await page.keyboard.press('c');
+  await page.waitForTimeout(100);
+  assert.equal(await scanning(), false, 'Ctrl+C left scan mode on');
+  await page.keyboard.up('Control');
+
+  // Letting go of Ctrl mid-drag finishes the drag first.
+  await page.keyboard.down('Control');
+  await overlay.waitFor({ state: 'visible' });
+  const r = await page.locator('#target').boundingBox();
+  await page.mouse.move(r.x - 4, r.y - 4);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2, { steps: 3 });
+  await page.keyboard.up('Control');
+  assert.equal(await scanning(), true, 'scan mode ended in the middle of a drag');
+  await page.mouse.move(r.x + r.width + 4, r.y + r.height + 4, { steps: 3 });
+  await page.mouse.up();
+  await overlay.waitFor({ state: 'hidden' });
+  await card.locator('.word').waitFor({ timeout: 20000 });
+  await page.keyboard.press('Escape');
+  await card.waitFor({ state: 'hidden' });
+
+  // Any combination can be chosen: Ctrl+Q needs both keys, and letting go of either one stops it.
+  await setSettings({ holdKeys: ['Control', 'KeyQ'] });
+  await page.waitForTimeout(200);
+  await page.keyboard.down('Control');
+  await page.waitForTimeout(100);
+  assert.equal(await scanning(), false, 'Ctrl alone starts scan mode after choosing Ctrl+Q');
+  await page.keyboard.down('KeyQ');
+  await overlay.waitFor({ state: 'visible' });
+  await page.waitForTimeout(500);
+  assert.match(await page.locator('word-lens-root .hint').textContent(), /release Ctrl\+Q to stop/);
+  await page.keyboard.up('KeyQ');
+  await overlay.waitFor({ state: 'hidden' });
+  await page.keyboard.down('KeyQ');
+  await overlay.waitFor({ state: 'visible' });
+  await page.keyboard.up('Control');
+  await overlay.waitFor({ state: 'hidden' });
+  await page.keyboard.up('KeyQ');
+
+  // A plain-letter shortcut doesn't fire while typing in a text field.
+  await setSettings({ holdKeys: ['KeyQ'] });
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const i = document.createElement('input');
+    i.id = 'typing-test';
+    document.body.prepend(i);
+    i.focus();
+  });
+  await page.keyboard.down('KeyQ');
+  await page.waitForTimeout(100);
+  assert.equal(await scanning(), false, 'Q started scan mode while typing in a text field');
+  await page.keyboard.up('KeyQ');
+  assert.equal(await page.locator('#typing-test').inputValue(), 'q');
+  await page.evaluate(() => document.getElementById('typing-test').remove());
+
+  // "Clicking the circle" turns the keys off.
+  await setSettings({ scanTrigger: 'click', holdKeys: ['Control'] });
+  await page.waitForTimeout(200);
+  await page.keyboard.down('Control');
+  await page.waitForTimeout(100);
+  assert.equal(await scanning(), false, 'Ctrl starts scan mode in click mode');
+  await page.keyboard.up('Control');
+  await circle.click();
+  await overlay.waitFor({ state: 'visible' });
+  await circle.click();
+  await overlay.waitFor({ state: 'hidden' });
+});
+
 await step('hiding the site removes the circle; showing it brings it back', async () => {
   await sw.evaluate(async () => {
     const { settings } = await chrome.storage.local.get('settings');
@@ -385,7 +645,22 @@ await step('works on a page with a strict CSP and Trusted Types', async () => {
   await c.waitFor();
   const b = await c.boundingBox();
   assert.equal(Math.round(b.width), 44, 'circle styles were blocked');
+  const blocked = [];
+  p.on('console', (m) => /Content Security Policy/i.test(m.text()) && /scan\.png/.test(m.text()) && blocked.push(m.text()));
   await c.click();
+  const loaded = await p.evaluate(async () => {
+    const url = getComputedStyle(document.querySelector('word-lens-root').shadowRoot.querySelector('.overlay')).cursor.match(/url\("?([^")]+)/)[1];
+    const i = new Image();
+    i.src = url;
+    try {
+      await i.decode();
+      return i.naturalWidth;
+    } catch {
+      return 0;
+    }
+  });
+  assert.equal(loaded, 96, 'the page CSP blocked the scan cursor');
+  assert.deepEqual(blocked, []);
   const r = await p.locator('#target').boundingBox();
   await p.mouse.move(r.x - 3, r.y - 3);
   await p.mouse.down();
@@ -412,6 +687,43 @@ await step('settings page lists the profiles and the OCR Test works', async () =
   await p.goto(`chrome-extension://${extId}/options/options.html`);
   await p.locator('#profiles .profile').first().waitFor();
   assert.equal(await p.locator('#profiles .profile').count(), 3);
+  assert.equal(await p.locator('#scan-trigger').inputValue(), 'click');
+  assert.ok(await p.locator('#hold-key-row').isHidden(), 'key recorder shown in click mode');
+  await p.locator('#scan-trigger').selectOption('hold');
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Ctrl');
+  const storedKeys = async () => (await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings)).holdKeys;
+  // Recording: the keys pressed until the first one is let go.
+  await p.locator('#record-keys').click();
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Press keys…');
+  await p.keyboard.down('Control');
+  await p.keyboard.down('Shift');
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Ctrl+Shift');
+  await p.keyboard.down('KeyQ');
+  await p.keyboard.up('KeyQ');
+  await p.keyboard.up('Shift');
+  await p.keyboard.up('Control');
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Ctrl+Shift+Q');
+  assert.match(await p.locator('#howto-hold').textContent(), /Hold Ctrl\+Shift\+Q/);
+  await p.waitForTimeout(200);
+  assert.deepEqual(await storedKeys(), ['Control', 'Shift', 'KeyQ']);
+  await p.setViewportSize({ width: 1000, height: 1300 });
+  await p.locator('#scan-trigger').scrollIntoViewIfNeeded();
+  await shot(p, '12-settings-scan-mode.png');
+  // Esc cancels and keeps the saved combination.
+  await p.locator('#record-keys').click();
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Ctrl+Shift+Q');
+  // Recording again replaces it.
+  await p.locator('#record-keys').click();
+  await p.keyboard.down('Control');
+  await p.keyboard.up('Control');
+  assert.equal(await p.locator('#hold-keys').textContent(), 'Ctrl');
+  await p.waitForTimeout(200);
+  assert.deepEqual(await storedKeys(), ['Control']);
+  await p.locator('#scan-trigger').selectOption('click');
+  assert.ok(await p.locator('#hold-key-row').isHidden(), 'key recorder shown in click mode');
+  await p.waitForTimeout(200);
+  assert.equal((await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings)).scanTrigger, 'click');
   const ocrRow = p.locator('#profiles .profile').nth(2);
   await ocrRow.locator('.test').click();
   await ocrRow.locator('.result.ok').waitFor({ timeout: 90000 });

@@ -88,6 +88,7 @@ async function lookup(req: Extract<ContentRequest, { type: 'wl:lookup' }>, tabId
     profiles,
     cooldowns,
     explainLanguage: settings.explainLanguage,
+    translateLanguage: settings.translateLanguage,
     targetText: req.text?.trim() || undefined,
   };
   const res = (await chrome.runtime.sendMessage(run)) as OffscreenRunResponse | undefined;

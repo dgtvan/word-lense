@@ -22,7 +22,7 @@ async function handle(req: OffscreenRunRequest): Promise<OffscreenRunResponse> {
     cooldowns: req.cooldowns,
     images,
     targetText: req.targetText,
-    lang: req.explainLanguage,
+    lang: { explain: req.explainLanguage, translate: req.translateLanguage },
     providers,
     onProgress(text) {
       const msg: ProgressMessage = { type: 'wl:progress', requestId: req.requestId, tabId: req.tabId, text };

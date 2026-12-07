@@ -5,7 +5,7 @@ import { builtinPrepare, builtinStatus } from '../ai/providers/builtin';
 import { geminiListModels } from '../ai/providers/gemini';
 import { createProviders } from '../ai/providers';
 import { contextRect } from '../shared/geometry';
-import { EXPLAIN_LANGUAGES } from '../shared/languages';
+import { EXPLAIN_LANGUAGES, TRANSLATE_LANGUAGES } from '../shared/languages';
 import {
   DEFAULT_GEMINI_MODEL,
   getProfiles,
@@ -14,7 +14,8 @@ import {
   saveProfiles,
   updateSettings,
 } from '../shared/storage';
-import type { LookupResult, Profile, ProfileType } from '../shared/types';
+import { firesWhileTyping, keyName, normalizeShortcut, shortcutLabel, type Shortcut } from '../shared/shortcut';
+import type { LookupResult, Profile, ProfileType, ScanTrigger, Theme } from '../shared/types';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const providers = createProviders({ allowDownload: true });
@@ -85,7 +86,9 @@ async function timed<T>(fn: (signal: AbortSignal) => Promise<T>, ms = 120_000): 
 }
 
 async function testProfile(p: Profile, report: (kind: 'ok' | 'fail' | 'info', text: string) => void): Promise<void> {
-  const lang = (await getSettings()).explainLanguage;
+  const settings = await getSettings();
+  const lang = settings.explainLanguage;
+  const langs = { explain: lang, translate: settings.translateLanguage };
   if (p.type === 'builtin') {
     // Ask for the model straight away: downloading it needs this click's user activation.
     const status = await builtinStatus(lang);
@@ -105,12 +108,12 @@ async function testProfile(p: Profile, report: (kind: 'ok' | 'fail' | 'info', te
     const images = await makeSample();
     const lines: string[] = [];
     const text = await timed((s) =>
-      providers.explainText(p, { text: SAMPLE_WORD, context: SAMPLE_LINES.join(' ') }, lang, s),
+      providers.explainText(p, { text: SAMPLE_WORD, context: SAMPLE_LINES.join(' ') }, langs, s),
     );
     lines.push(`✓ Explains text (${text.secs} s): ${summarize(text.value)}`);
     if (status.image === 'available' || status.image === 'downloadable' || status.image === 'downloading') {
       try {
-        const img = await timed((s) => providers.explainImage(p, images, lang, s));
+        const img = await timed((s) => providers.explainImage(p, images, langs, s));
         lines.push(`✓ Reads images (${img.secs} s): ${summarize(img.value)}`);
       } catch (e) {
         lines.push(`✗ Reading images failed: ${toProviderError(e).message}`);
@@ -125,7 +128,7 @@ async function testProfile(p: Profile, report: (kind: 'ok' | 'fail' | 'info', te
   report('info', 'Testing…');
   const images = await makeSample();
   if (p.type === 'gemini') {
-    const r = await timed((s) => providers.explainImage(p, images, lang, s));
+    const r = await timed((s) => providers.explainImage(p, images, langs, s));
     report('ok', `✓ Works (${r.secs} s): ${summarize(r.value)}`);
   } else {
     report('info', 'Loading the OCR engine…');
@@ -460,6 +463,49 @@ async function init(): Promise<void> {
   select.disabled = EXPLAIN_LANGUAGES.length < 2;
   select.addEventListener('change', () => updateSettings({ explainLanguage: select.value }));
 
+  const translateTo = $<HTMLSelectElement>('translate-language');
+  for (const l of TRANSLATE_LANGUAGES) {
+    translateTo.add(new Option(l.name, l.code, false, l.code === settings.translateLanguage));
+  }
+  translateTo.addEventListener('change', () => updateSettings({ translateLanguage: translateTo.value }));
+  const theme = $<HTMLSelectElement>('theme');
+  theme.value = settings.theme;
+  theme.addEventListener('change', () => updateSettings({ theme: theme.value as Theme }));
+  const scanTrigger = $<HTMLSelectElement>('scan-trigger');
+  scanTrigger.value = settings.scanTrigger;
+  let holdKeys: Shortcut = settings.holdKeys;
+  const renderScanTrigger = (): void => {
+    const hold = scanTrigger.value === 'hold';
+    const key = shortcutLabel(holdKeys);
+    $('hold-keys').textContent = key;
+    $('hold-key-row').hidden = !hold;
+    $('howto-hold').hidden = !hold;
+    $('howto-click').hidden = hold;
+    for (const k of document.querySelectorAll('.hold-key-name')) k.textContent = key;
+    $('scan-trigger-hint').textContent = hold
+      ? `Scan mode lasts while you hold ${key} and stops when you let go. While the keys are held, a click on ` +
+        'the page starts a selection, so a click with those keys (e.g. Ctrl+click on a link) does nothing else. ' +
+        'Pressing any other key at the same time cancels it, so shortcuts like Ctrl+C still work. ' +
+        'Some combinations the browser keeps for itself (Ctrl+T, Ctrl+W) never reach the page.'
+      : 'Click the circle to start scan mode and click it again (or press Esc) to stop.';
+  };
+  renderScanTrigger();
+  scanTrigger.addEventListener('change', () => {
+    renderScanTrigger();
+    void updateSettings({ scanTrigger: scanTrigger.value as ScanTrigger });
+  });
+  setupShortcutRecorder(
+    () => holdKeys,
+    (keys) => {
+      holdKeys = keys;
+      renderScanTrigger();
+      void updateSettings({ holdKeys: keys });
+    },
+  );
+  const showTranslation = $<HTMLInputElement>('show-translation');
+  showTranslation.checked = settings.showTranslation;
+  showTranslation.addEventListener('change', () => updateSettings({ showTranslation: showTranslation.checked }));
+
   $<HTMLInputElement>('enabled').addEventListener('change', (e) =>
     updateSettings({ enabled: (e.target as HTMLInputElement).checked }),
   );
@@ -501,6 +547,73 @@ async function init(): Promise<void> {
     }
   });
   await renderSites();
+}
+
+/**
+ * "Change" records a new key combination: the keys pressed until the first one is let go. Esc
+ * cancels; to change it again, press "Change" again.
+ */
+function setupShortcutRecorder(current: () => Shortcut, save: (keys: Shortcut) => void): void {
+  const button = $<HTMLButtonElement>('record-keys');
+  const shown = $('hold-keys');
+  const hint = $('record-hint');
+  const note = $('record-note');
+  let held = new Set<string>();
+  let peak: Shortcut = [];
+  let recording = false;
+
+  const stop = (): void => {
+    recording = false;
+    window.removeEventListener('keydown', onDown, true);
+    window.removeEventListener('keyup', onUp, true);
+    window.removeEventListener('blur', cancel);
+    button.textContent = 'Change';
+    button.classList.remove('recording');
+    shown.classList.remove('recording');
+    hint.hidden = true;
+  };
+  const cancel = (): void => {
+    stop();
+    shown.textContent = shortcutLabel(current());
+  };
+  const onDown = (e: KeyboardEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (e.key === 'Escape' && !held.size) return cancel();
+    held.add(keyName(e));
+    peak = normalizeShortcut(held);
+    shown.textContent = shortcutLabel(peak);
+  };
+  const onUp = (e: KeyboardEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!peak.length) return;
+    const keys = peak;
+    stop();
+    save(keys);
+    note.hidden = false;
+    note.textContent = firesWhileTyping(keys)
+      ? `Saved ${shortcutLabel(keys)}. It won't start scan mode while you type in a text box.`
+      : `Saved ${shortcutLabel(keys)}.`;
+  };
+
+  button.addEventListener('click', () => {
+    if (recording) return cancel();
+    recording = true;
+    held = new Set();
+    peak = [];
+    button.textContent = 'Cancel';
+    button.classList.add('recording');
+    shown.classList.add('recording');
+    shown.textContent = 'Press keys…';
+    hint.hidden = false;
+    note.hidden = true;
+    button.blur();
+    window.addEventListener('keydown', onDown, true);
+    window.addEventListener('keyup', onUp, true);
+    window.addEventListener('blur', cancel);
+  });
 }
 
 void init();

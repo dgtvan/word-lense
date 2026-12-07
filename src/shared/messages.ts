@@ -35,6 +35,7 @@ export interface OffscreenRunRequest {
   profiles: Profile[];
   cooldowns: Cooldowns;
   explainLanguage: string;
+  translateLanguage: string;
   targetText?: string;
 }
 

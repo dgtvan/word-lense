@@ -1,14 +1,26 @@
-import { circleTopLeft, contextRect, defaultCirclePosition, normalizeRect, placeCard } from '../shared/geometry';
+import {
+  circleTopLeft,
+  contextRect,
+  defaultCirclePosition,
+  gripCorner,
+  normalizeRect,
+  placeCard,
+  resizeFrom,
+  type Corner,
+} from '../shared/geometry';
 import type { CaptureResponse, ContentRequest, TabMessage } from '../shared/messages';
-import { DEFAULT_SETTINGS, isHiddenOn } from '../shared/storage';
+import { dropReleasedModifiers, firesWhileTyping, isModifier, keyName, sameShortcut, shortcutLabel } from '../shared/shortcut';
+import { DEFAULT_SETTINGS, isHiddenOn, withDefaults } from '../shared/storage';
 import type { LookupOutcome, Point, Rect, Settings } from '../shared/types';
-import { el, normalizeText, renderLoading, renderOutcome, type CardActions } from './card';
-import { CIRCLE_SIZE, HOST_STYLE, LENS_ICON, SHADOW_CSS, svgIcon } from './styles';
+import { el, normalizeText, renderOutcome, type CardActions, type CardView } from './card';
+import { CIRCLE_SIZE, HOST_STYLE, LENS_ICON, RESIZE_ICON, SCAN_CURSOR, SHADOW_CSS, svgIcon } from './styles';
 
 const HOST_TAG = 'word-lens-root';
 const MIN_SELECTION = 5;
 /** How long the reader has to stop typing before the edited text is looked up. */
 const EDIT_DEBOUNCE_MS = 800;
+/** In hold-key mode the hint waits this long, so a quick shortcut like Ctrl+C doesn't flash it. */
+const HOLD_HINT_DELAY_MS = 400;
 
 declare global {
   interface Window {
@@ -18,6 +30,18 @@ declare global {
 
 function nextPaint(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 40))));
+}
+
+/**
+ * False once the extension has been reloaded, updated or removed: this copy of the script is then
+ * orphaned and its extension APIs are gone (chrome.storage is undefined).
+ */
+function extensionAlive(): boolean {
+  try {
+    return !!chrome.runtime?.id && !!chrome.storage?.local;
+  } catch {
+    return false;
+  }
 }
 
 function isContextInvalidated(e: unknown): boolean {
@@ -32,7 +56,21 @@ class WordLens {
   private hint!: HTMLElement;
   private sel!: HTMLElement;
   private card!: HTMLElement;
+  /** The card's scrolling content; the card itself also holds the resize grip. */
+  private cardBody!: HTMLElement;
+  private resizeGrip!: HTMLButtonElement;
+  private resizing: { pointerId: number; x: number; y: number; start: Rect; corner: Corner } | null = null;
+  private root!: HTMLElement;
   private scanning = false;
+  /** Scan mode was started by holding the key, so releasing it ends scan mode. */
+  private scanByKey = false;
+  /** Keys down right now, by shortcut key name. */
+  private held = new Set<string>();
+  /** The combination became part of another shortcut (Ctrl+C); ignore it until one of its keys is released. */
+  private holdCancelled = false;
+  /** A key was released mid-drag: leave scan mode once the drag ends. */
+  private leaveAfterDrag = false;
+  private hintTimer: ReturnType<typeof setTimeout> | undefined;
   private requestSeq = 0;
   private position: Point | null = null;
   private drag: { pointerId: number; dx: number; dy: number } | null = null;
@@ -42,6 +80,9 @@ class WordLens {
   /** The text the card is showing in its editable field, and the typing timer. */
   private shownText = '';
   private editTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The result on the card, and the one from before the reader picked a single sentence. */
+  private shown: { outcome: LookupOutcome; view: CardView } | null = null;
+  private beforePick: { outcome: LookupOutcome; view: CardView } | null = null;
   private watchdog: ReturnType<typeof setInterval> | undefined;
   private destroyed = false;
 
@@ -57,17 +98,36 @@ class WordLens {
       if (!this.lastCapture || !text || text === normalizeText(this.shownText)) return;
       this.editTimer = setTimeout(() => void this.rerun(text), immediate ? 0 : EDIT_DEBOUNCE_MS);
     },
+    pickSentence: (sentence) => {
+      clearTimeout(this.editTimer);
+      if (!this.lastCapture || !sentence) return;
+      this.beforePick ??= this.shown;
+      void this.rerun(sentence);
+    },
+    restoreAll: () => {
+      const saved = this.beforePick;
+      if (!saved) return;
+      clearTimeout(this.editTimer);
+      this.requestSeq++;
+      this.beforePick = null;
+      this.card.classList.remove('busy');
+      this.circle.classList.remove('busy');
+      this.present(saved.outcome, saved.view);
+    },
   };
 
   async start(): Promise<void> {
     const { settings } = await chrome.storage.local.get('settings');
     // A second copy of this script may have been injected (e.g. on install) while we were waiting.
     if (this.destroyed) return;
-    this.settings = { ...DEFAULT_SETTINGS, ...(settings as Partial<Settings> | undefined) };
+    this.settings = withDefaults(settings);
     chrome.storage.onChanged.addListener(this.onStorage);
     chrome.runtime.onMessage.addListener(this.onMessage);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown, true);
+    window.addEventListener('keyup', this.onKeyUp, true);
+    window.addEventListener('blur', this.onFocusLost);
+    document.addEventListener('visibilitychange', this.onFocusLost);
     window.addEventListener('scroll', this.onScroll, true);
     document.addEventListener('fullscreenchange', this.onPageToggle);
     document.addEventListener('toggle', this.onPageToggle, true);
@@ -86,6 +146,9 @@ class WordLens {
     }
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown, true);
+    window.removeEventListener('keyup', this.onKeyUp, true);
+    window.removeEventListener('blur', this.onFocusLost);
+    document.removeEventListener('visibilitychange', this.onFocusLost);
     window.removeEventListener('scroll', this.onScroll, true);
     document.removeEventListener('fullscreenchange', this.onPageToggle);
     document.removeEventListener('toggle', this.onPageToggle, true);
@@ -115,6 +178,19 @@ class WordLens {
     this.promote();
   };
 
+  private holdMode(): boolean {
+    return this.settings.scanTrigger === 'hold';
+  }
+
+  private keyLabel(): string {
+    return shortcutLabel(this.settings.holdKeys);
+  }
+
+  private circleTitle(): string {
+    const start = this.holdMode() ? `hold ${this.keyLabel()} or click to scan` : 'click to scan';
+    return `Word Lens: ${start}, right-drag to move`;
+  }
+
   private shouldShow(): boolean {
     return this.settings.enabled && !isHiddenOn(this.settings, location.hostname);
   }
@@ -123,6 +199,9 @@ class WordLens {
     if (this.destroyed) return;
     if (this.shouldShow()) {
       this.mount();
+      this.root.dataset.theme = this.settings.theme;
+      this.circle.title = this.circleTitle();
+      this.applyCardSize();
       this.position = this.settings.circlePosition;
       this.layoutCircle();
     } else {
@@ -143,20 +222,35 @@ class WordLens {
     sheet.replaceSync(SHADOW_CSS);
     shadow.adoptedStyleSheets = [sheet];
 
-    this.hint = el('div', 'hint', 'Scan mode · drag over any area · Esc or click the circle to stop');
+    this.hint = el('div', 'hint');
     this.sel = el('div', 'sel');
     this.sel.hidden = true;
     this.overlay = el('div', 'overlay', this.hint, this.sel);
     this.overlay.hidden = true;
-    this.card = el('div', 'card');
+    this.cardBody = el('div', 'card-body');
+    this.resizeGrip = el('button', 'resize', svgIcon(RESIZE_ICON)) as HTMLButtonElement;
+    this.resizeGrip.type = 'button';
+    this.resizeGrip.tabIndex = -1;
+    this.resizeGrip.title = 'Drag to resize · double-click for the default size';
+    this.resizeGrip.setAttribute('aria-label', 'Resize the card');
+    this.resizeGrip.addEventListener('pointerdown', this.onResizeDown);
+    this.resizeGrip.addEventListener('pointermove', this.onResizeMove);
+    this.resizeGrip.addEventListener('pointerup', this.onResizeUp);
+    this.resizeGrip.addEventListener('pointercancel', this.onResizeUp);
+    this.resizeGrip.addEventListener('dblclick', () => this.saveCardSize(null));
+    this.card = el('div', 'card', this.cardBody, this.resizeGrip);
     this.card.hidden = true;
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-label', 'Word Lens result');
     this.circle = el('button', 'circle', svgIcon(LENS_ICON)) as HTMLButtonElement;
     this.circle.type = 'button';
-    this.circle.title = 'Word Lens: click to scan, right-drag to move';
+    this.circle.title = this.circleTitle();
     this.circle.setAttribute('aria-label', 'Word Lens: scan mode');
     const root = el('div', 'root', this.overlay, this.card, this.circle);
+    root.dataset.theme = this.settings.theme;
+    const [hx, hy] = SCAN_CURSOR.hotspot;
+    root.style.setProperty('--scan-cursor', `url("${chrome.runtime.getURL(SCAN_CURSOR.path)}") ${hx} ${hy}, default`);
+    this.root = root;
     shadow.append(root);
 
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
@@ -180,6 +274,7 @@ class WordLens {
     this.placeHost();
     // Pages sometimes remove unknown nodes or close dialogs without events; check now and then.
     this.watchdog = setInterval(() => {
+      if (!extensionAlive()) return this.destroy();
       if (this.host && (!this.host.isConnected || this.host.parentElement !== document.documentElement)) this.placeHost();
     }, 1500);
   }
@@ -261,26 +356,45 @@ class WordLens {
     else this.enterScan();
   }
 
-  private enterScan(): void {
+  private enterScan(byKey = false): void {
     if (!this.host) return;
     this.scanning = true;
+    this.scanByKey = byKey;
     this.overlay.hidden = false;
-    this.hint.hidden = false;
+    this.hint.textContent = byKey
+      ? `Scan mode · drag over any area · release ${this.keyLabel()} to stop`
+      : 'Scan mode · drag over any area · Esc or click the circle to stop';
+    clearTimeout(this.hintTimer);
+    this.hint.hidden = byKey;
+    if (byKey) {
+      this.hintTimer = setTimeout(() => {
+        if (this.scanByKey && !this.selStart) this.hint.hidden = false;
+      }, HOLD_HINT_DELAY_MS);
+    }
     this.circle.classList.add('active');
     this.circle.setAttribute('aria-pressed', 'true');
     this.placeHost();
   }
 
-  private exitScan(): void {
+  /** Ends scan mode but keeps a lookup that is running and the card it shows. */
+  private leaveScan(): void {
     this.scanning = false;
-    this.requestSeq++;
+    this.scanByKey = false;
+    this.leaveAfterDrag = false;
     this.selStart = null;
+    clearTimeout(this.hintTimer);
     if (!this.host) return;
     this.overlay.hidden = true;
     this.overlay.classList.remove('has-sel');
     this.sel.hidden = true;
-    this.circle.classList.remove('active', 'busy');
+    this.circle.classList.remove('active');
     this.circle.setAttribute('aria-pressed', 'false');
+  }
+
+  /** Ends scan mode and drops the lookup and the card. */
+  private exitScan(): void {
+    this.leaveScan();
+    this.requestSeq++;
     this.hideCard();
   }
 
@@ -304,10 +418,11 @@ class WordLens {
     this.selStart = null;
     if (rect.width < MIN_SELECTION || rect.height < MIN_SELECTION || e.type === 'pointercancel') {
       this.clearSelection();
-      return;
+    } else {
+      this.drawSelection(rect);
+      void this.lookup(rect);
     }
-    this.drawSelection(rect);
-    void this.lookup(rect);
+    if (this.leaveAfterDrag) this.leaveScan();
   };
 
   private drawSelection(r: Rect): void {
@@ -324,6 +439,8 @@ class WordLens {
 
   /** Forwards wheel scrolling through the overlay to whatever is scrollable underneath. */
   private onWheel = (e: WheelEvent): void => {
+    // Ctrl+wheel is the browser's zoom; let it through (it matters most while Ctrl is held for scanning).
+    if (e.ctrlKey) return;
     e.preventDefault();
     const factor = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? innerHeight : 1;
     const dx = e.deltaX * factor;
@@ -352,8 +469,67 @@ class WordLens {
       e.preventDefault();
       e.stopPropagation();
       this.exitScan();
+      return;
     }
+    if (e.key === 'Escape' && this.host && !this.card.hidden) {
+      this.cardActions.close();
+      return;
+    }
+    this.onShortcutKeyDown(e);
   };
+
+  private onShortcutKeyDown(e: KeyboardEvent): void {
+    const name = keyName(e);
+    dropReleasedModifiers(this.held, e);
+    this.held.add(name);
+    if (!this.holdMode() || !this.host) return;
+    const keys = this.settings.holdKeys;
+    const inShortcut = keys.includes(name);
+    const complete = sameShortcut(keys, this.held);
+    if (this.scanByKey) {
+      // Holding an ordinary key repeats it; don't let it type into the page while scanning.
+      if (inShortcut && complete && !isModifier(name)) e.preventDefault();
+      // Another key while the combination is down: it was a shortcut (Ctrl+C), not a scan.
+      if (!inShortcut && !this.selStart) {
+        this.holdCancelled = true;
+        this.leaveScan();
+      }
+      return;
+    }
+    if (e.repeat || this.scanning || this.holdCancelled || !complete) return;
+    if (firesWhileTyping(keys) && this.typingInField()) return;
+    if (!isModifier(name)) e.preventDefault();
+    this.enterScan(true);
+  }
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    const name = keyName(e);
+    this.held.delete(name);
+    if (!this.settings.holdKeys.includes(name)) return;
+    this.holdCancelled = false;
+    if (!this.scanByKey) return;
+    // A lone Alt press would otherwise move focus to the browser menu.
+    if (name === 'Alt') e.preventDefault();
+    if (this.selStart) this.leaveAfterDrag = true;
+    else this.leaveScan();
+  };
+
+  /** The window lost focus while keys were held: their keyup won't reach the page. */
+  private onFocusLost = (): void => {
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;
+    this.held.clear();
+    this.holdCancelled = false;
+    if (this.scanByKey) this.leaveScan();
+  };
+
+  /** The reader is typing in a text field (the page's or the card's). */
+  private typingInField(): boolean {
+    let active: Element | null = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    if (!(active instanceof HTMLElement)) return false;
+    if (active.isContentEditable || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) return true;
+    return active instanceof HTMLInputElement && !/^(button|checkbox|radio|range|color|file|image|submit|reset)$/.test(active.type);
+  }
 
   private onResize = (): void => this.layoutCircle();
 
@@ -390,8 +566,9 @@ class WordLens {
       if (id !== this.requestSeq) return;
       if (!cap?.ok || !cap.captureId) throw new Error(`Could not capture the screen. ${cap?.error ?? ''}`.trim());
 
+      // A card left from an earlier lookup goes away; while working, only the circle shows progress.
+      this.hideCard();
       this.circle.classList.add('busy');
-      this.showCard(renderLoading('Reading the selected area…', this.cardActions));
       const capture = { captureId: cap.captureId, selection, context, viewportWidth: innerWidth };
       outcome = (await this.send<LookupOutcome>({ type: 'wl:lookup', requestId: id, ...capture })) ?? {
         ok: false,
@@ -411,7 +588,8 @@ class WordLens {
     }
     if (id !== this.requestSeq || !this.host) return;
     this.circle.classList.remove('busy');
-    this.showCard(renderOutcome(outcome, this.cardActions));
+    this.beforePick = null;
+    this.present(outcome, { showTranslation: this.settings.showTranslation });
   }
 
   /**
@@ -445,21 +623,23 @@ class WordLens {
     if (id !== this.requestSeq || !this.host) return;
     this.card.classList.remove('busy');
     this.circle.classList.remove('busy');
-    this.showCard(renderOutcome(outcome, this.cardActions, { editedText: text }), true);
+    this.present(outcome, { editedText: text, showTranslation: this.settings.showTranslation }, true);
+  }
+
+  private present(outcome: LookupOutcome, view: CardView, keepEditing = false): void {
+    this.shown = { outcome, view };
+    this.showCard(renderOutcome(outcome, this.cardActions, { ...view, canRestore: !!this.beforePick }), keepEditing);
   }
 
   private onMessage = (msg: TabMessage): void => {
     if (msg.type === 'wl:toggle-scan') {
       if (this.host) this.toggleScan();
-    } else if (msg.type === 'wl:progress' && msg.requestId === this.requestSeq && this.host && !this.card.hidden) {
-      const status = this.card.querySelector('.status');
-      if (status) status.textContent = msg.text;
     }
   };
 
   private onStorage = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
     if (area !== 'local' || !changes.settings) return;
-    this.settings = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue as Partial<Settings> | undefined) };
+    this.settings = withDefaults(changes.settings.newValue);
     if (!this.drag) this.apply();
   };
 
@@ -497,14 +677,20 @@ class WordLens {
     const field = this.card.querySelector('.editable') as HTMLElement | null;
     if (!field) return;
     field.focus();
-    const node = field.firstChild;
     const range = document.createRange();
-    if (node?.nodeType === Node.TEXT_NODE) {
-      range.setStart(node, Math.min(offset, node.textContent?.length ?? 0));
-      range.collapse(true);
-    } else {
-      range.selectNodeContents(field);
-      range.collapse(false);
+    range.selectNodeContents(field);
+    range.collapse(false);
+    // The text may be split into sentence spans: find the text node the offset falls in.
+    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+    let left = offset;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const len = node.textContent?.length ?? 0;
+      if (left <= len) {
+        range.setStart(node, left);
+        range.collapse(true);
+        break;
+      }
+      left -= len;
     }
     const sel = this.shadowSelection();
     sel?.removeAllRanges();
@@ -514,10 +700,10 @@ class WordLens {
   private showCard(content: HTMLElement[], keepEditing = false): void {
     if (!this.host) return;
     const caret = keepEditing ? this.caretOffset() : null;
-    const scroll = this.card.scrollTop;
-    this.card.replaceChildren(...content);
+    const scroll = this.cardBody.scrollTop;
+    this.cardBody.replaceChildren(...content);
     this.card.hidden = false;
-    this.card.scrollTop = keepEditing ? scroll : 0;
+    this.cardBody.scrollTop = keepEditing ? scroll : 0;
     this.shownText = (this.card.querySelector('.editable')?.textContent ?? '').trim();
     if (caret !== null) this.restoreCaret(caret);
     this.layoutCard();
@@ -528,22 +714,95 @@ class WordLens {
     clearTimeout(this.editTimer);
     this.lastCapture = null;
     this.shownText = '';
+    this.shown = null;
+    this.beforePick = null;
     this.card.hidden = true;
     this.card.classList.remove('busy');
-    this.card.replaceChildren();
+    this.cardBody.replaceChildren();
     this.circle.classList.remove('busy');
   }
 
   private layoutCard(): void {
-    if (!this.host || this.card.hidden) return;
+    if (!this.host || this.card.hidden || this.resizing) return;
     const size = this.card.getBoundingClientRect();
-    const pos = placeCard(this.circleRect(), { width: size.width, height: size.height }, innerWidth, innerHeight);
+    const circle = this.circleRect();
+    const pos = placeCard(circle, { width: size.width, height: size.height }, innerWidth, innerHeight);
     this.card.style.left = `${pos.x}px`;
     this.card.style.top = `${pos.y}px`;
+    this.resizeGrip.dataset.corner = gripCorner({ ...pos, width: size.width, height: size.height }, circle);
+  }
+
+  // ---- card size ------------------------------------------------------------------------------
+
+  private applyCardSize(): void {
+    const size = this.settings.cardSize;
+    for (const [prop, value] of [
+      ['--card-w', size?.width],
+      ['--card-h', size?.height],
+    ] as const) {
+      if (value) this.root.style.setProperty(prop, `${value}px`);
+      else this.root.style.removeProperty(prop);
+    }
+  }
+
+  private saveCardSize(size: { width: number; height: number } | null): void {
+    this.settings = { ...this.settings, cardSize: size };
+    this.applyCardSize();
+    this.layoutCard();
+    chrome.storage.local.set({ settings: this.settings }).catch(() => undefined);
+  }
+
+  /**
+   * Dragging the grip shows the card at exactly the dragged size; on release that size becomes the
+   * card's largest size and the card shrinks back to its content if that is smaller.
+   */
+  private onResizeDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = this.card.getBoundingClientRect();
+    const corner = (this.resizeGrip.dataset.corner as Corner | undefined) ?? 'br';
+    this.resizing = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, start: { x: r.left, y: r.top, width: r.width, height: r.height }, corner };
+    this.resizeGrip.setPointerCapture(e.pointerId);
+    this.card.classList.add('resizing');
+    this.drawResize(this.resizing.start);
+  };
+
+  private onResizeMove = (e: PointerEvent): void => {
+    const rs = this.resizing;
+    if (!rs || e.pointerId !== rs.pointerId) return;
+    this.drawResize(resizeFrom(rs.start, rs.corner, e.clientX - rs.x, e.clientY - rs.y, innerWidth, innerHeight));
+  };
+
+  private onResizeUp = (e: PointerEvent): void => {
+    const rs = this.resizing;
+    if (!rs || e.pointerId !== rs.pointerId) return;
+    const box = resizeFrom(rs.start, rs.corner, e.clientX - rs.x, e.clientY - rs.y, innerWidth, innerHeight);
+    this.resizing = null;
+    if (this.resizeGrip.hasPointerCapture(e.pointerId)) this.resizeGrip.releasePointerCapture(e.pointerId);
+    this.card.classList.remove('resizing');
+    Object.assign(this.card.style, { width: '', height: '' });
+    const moved = box.width !== Math.round(rs.start.width) || box.height !== Math.round(rs.start.height);
+    if (moved && e.type === 'pointerup') this.saveCardSize({ width: box.width, height: box.height });
+    else this.layoutCard();
+  };
+
+  private drawResize(box: Rect): void {
+    Object.assign(this.card.style, {
+      left: `${box.x}px`,
+      top: `${box.y}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+    });
   }
 }
 
-window.__wordLens?.destroy();
-const instance = new WordLens();
-window.__wordLens = instance;
-instance.start().catch((e) => console.warn('[Word Lens] failed to start', e));
+if (extensionAlive()) {
+  window.__wordLens?.destroy();
+  const instance = new WordLens();
+  window.__wordLens = instance;
+  instance.start().catch((e) => {
+    // The extension was reloaded while starting: a fresh copy takes over, nothing to report.
+    if (!extensionAlive() || isContextInvalidated(e)) return instance.destroy();
+    console.warn('[Word Lens] failed to start', e);
+  });
+}

@@ -37,4 +37,28 @@ describe('parse', () => {
   it('rejects an answer without any explanation', () => {
     expect(() => parseReply('{"kind":"word","text":"chat"}')).toThrow(/no explanation/);
   });
+
+  it('drops a translation that only repeats the text', () => {
+    const r = normalizeResult({
+      kind: 'word',
+      text: 'volunteer',
+      definition: 'a person who offers to do something',
+      translation: 'Volunteer',
+      example: 'The stage hypnotist invited a volunteer from the audience.',
+    });
+    expect(r.translation).toBe('');
+    expect(r.example).toBe('The stage hypnotist invited a volunteer from the audience.');
+  });
+
+  it('shows the example without a translation, even if the AI sends one', () => {
+    const r = normalizeResult({
+      kind: 'word',
+      text: 'chat',
+      definition: 'cat',
+      example: 'Le chat dort.',
+      exampleTranslation: 'The cat is sleeping.',
+    });
+    expect(r.example).toBe('Le chat dort.');
+    expect(r).not.toHaveProperty('exampleTranslation');
+  });
 });

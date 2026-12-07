@@ -40,6 +40,10 @@ kbd { font: 12px ui-monospace, monospace; background: #f1f5f9; border: 1px solid
 .field > span { color: #334155; font-weight: 600; }
 .field.inline { display: flex; align-items: center; gap: 8px; }
 .field.inline > span { font-weight: 400; }
+.field[hidden] { display: none; }
+kbd.shortcut { font-size: 14px; padding: 3px 10px; min-width: 40px; text-align: center; }
+kbd.shortcut.recording, button.recording { border-color: #2563eb; box-shadow: 0 0 0 2px #bfdbfe; }
+.hint.recording { color: #1d4ed8; }
 .field input[type=text], .field input[type=password], .field select, .add-site input { font: inherit; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; min-width: 0; }
 .with-btn { display: flex; gap: 6px; }
 .with-btn input, .with-btn select { flex: 1; }

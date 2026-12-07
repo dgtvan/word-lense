@@ -1,4 +1,4 @@
-import type { Attempt, Cooldowns, LookupOutcome, LookupResult, Profile } from '../shared/types';
+import type { Attempt, Cooldowns, Langs, LookupOutcome, LookupResult, Profile } from '../shared/types';
 import { ProviderError, toProviderError, withTimeout } from './errors';
 
 export interface LookupImages {
@@ -19,9 +19,9 @@ export interface TextInput {
 
 /** What each profile type can do. Implementations live in ./providers. */
 export interface Providers<I = LookupImages> {
-  explainImage(profile: Profile, images: I, lang: string, signal: AbortSignal, targetText?: string): Promise<LookupResult>;
+  explainImage(profile: Profile, images: I, lang: Langs, signal: AbortSignal, targetText?: string): Promise<LookupResult>;
   ocr(profile: Profile, images: I, signal: AbortSignal): Promise<TextInput>;
-  explainText(profile: Profile, input: TextInput, lang: string, signal: AbortSignal): Promise<LookupResult>;
+  explainText(profile: Profile, input: TextInput, lang: Langs, signal: AbortSignal): Promise<LookupResult>;
 }
 
 export interface LookupRequest<I = LookupImages> {
@@ -29,7 +29,7 @@ export interface LookupRequest<I = LookupImages> {
   cooldowns: Cooldowns;
   /** The captured images, or null when the screenshot is gone and only text can be explained. */
   images: I | null;
-  lang: string;
+  lang: Langs;
   /** Text the reader typed or corrected: it replaces OCR as the target of the lookup. */
   targetText?: string;
   providers: Providers<I>;

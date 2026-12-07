@@ -90,3 +90,34 @@ export function placeCard(
     y: Math.round(Math.max(margin, Math.min(best.pos.y, vh - card.height - margin))),
   };
 }
+
+/** A card corner: t/b (top, bottom) + l/r (left, right). */
+export type Corner = 'tl' | 'tr' | 'bl' | 'br';
+
+export const CARD_MIN_SIZE = { width: 220, height: 120 };
+
+/** The card corner farthest from the circle, where its resize grip goes. */
+export function gripCorner(card: Rect, circle: Rect): Corner {
+  const above = card.y + card.height <= circle.y;
+  const left = card.x + card.width / 2 < circle.x + circle.width / 2;
+  return `${above ? 't' : 'b'}${left ? 'l' : 'r'}` as Corner;
+}
+
+/**
+ * The card's box while its `corner` is dragged by (dx, dy): the opposite corner stays put and the
+ * size stays between the minimum and the viewport (less a margin on each side).
+ */
+export function resizeFrom(start: Rect, corner: Corner, dx: number, dy: number, vw: number, vh: number, margin = 8): Rect {
+  const left = corner.endsWith('l');
+  const top = corner.startsWith('t');
+  const maxW = Math.max(CARD_MIN_SIZE.width, (left ? start.x + start.width : vw - start.x) - margin);
+  const maxH = Math.max(CARD_MIN_SIZE.height, (top ? start.y + start.height : vh - start.y) - margin);
+  const width = Math.round(Math.min(maxW, Math.max(CARD_MIN_SIZE.width, start.width + (left ? -dx : dx))));
+  const height = Math.round(Math.min(maxH, Math.max(CARD_MIN_SIZE.height, start.height + (top ? -dy : dy))));
+  return {
+    x: left ? start.x + start.width - width : start.x,
+    y: top ? start.y + start.height - height : start.y,
+    width,
+    height,
+  };
+}

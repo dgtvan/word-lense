@@ -1,3 +1,4 @@
+import { shortcutLabel } from '../shared/shortcut';
 import { getSettings, updateSettings } from '../shared/storage';
 import type { TabMessage } from '../shared/messages';
 
@@ -22,6 +23,8 @@ async function init(): Promise<void> {
     site.checked = !!host && !s.hiddenSites.includes(host);
     site.disabled = !host || !s.enabled;
     scan.disabled = !host || !s.enabled || s.hiddenSites.includes(host);
+    $('how-start').textContent =
+      s.scanTrigger === 'hold' ? `Hold ${shortcutLabel(s.holdKeys)} and drag to scan` : 'Click the circle to scan';
   };
 
   if (host) $('host').textContent = host;

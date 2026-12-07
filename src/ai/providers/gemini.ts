@@ -1,5 +1,5 @@
 import type { TextInput } from '../pipeline';
-import type { GeminiProfile, LookupResult } from '../../shared/types';
+import type { GeminiProfile, Langs, LookupResult } from '../../shared/types';
 import { ProviderError, toProviderError } from '../errors';
 import { parseReply } from '../parse';
 import { RESULT_SCHEMA, imagePrompt, systemPrompt, textPrompt } from '../prompt';
@@ -83,7 +83,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function generate(profile: GeminiProfile, parts: Part[], lang: string, signal: AbortSignal): Promise<string> {
+async function generate(profile: GeminiProfile, parts: Part[], lang: Langs, signal: AbortSignal): Promise<string> {
   if (!profile.apiKey.trim()) throw new ProviderError('auth', 'No API key set for this profile.');
   if (!profile.model.trim()) throw new ProviderError('config', 'No model set for this profile.');
   for (let attempt = 0; ; attempt++) {
@@ -97,7 +97,7 @@ async function generate(profile: GeminiProfile, parts: Part[], lang: string, sig
   }
 }
 
-async function generateOnce(profile: GeminiProfile, parts: Part[], lang: string, signal: AbortSignal): Promise<string> {
+async function generateOnce(profile: GeminiProfile, parts: Part[], lang: Langs, signal: AbortSignal): Promise<string> {
   let res: Response;
   try {
     res = await fetch(`${baseUrl(profile)}/v1beta/models/${encodeURIComponent(modelId(profile.model))}:generateContent`, {
@@ -105,7 +105,7 @@ async function generateOnce(profile: GeminiProfile, parts: Part[], lang: string,
       signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': profile.apiKey.trim() },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt(lang) }] },
+        systemInstruction: { parts: [{ text: systemPrompt(lang.explain) }] },
         contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature: 0.2,
@@ -142,7 +142,7 @@ async function generateOnce(profile: GeminiProfile, parts: Part[], lang: string,
 export async function geminiExplainImage(
   profile: GeminiProfile,
   images: { selection: Blob; contextMarked: Blob },
-  lang: string,
+  lang: Langs,
   signal: AbortSignal,
   targetText?: string,
 ): Promise<LookupResult> {
@@ -159,7 +159,7 @@ export async function geminiExplainImage(
 export async function geminiExplainText(
   profile: GeminiProfile,
   input: TextInput,
-  lang: string,
+  lang: Langs,
   signal: AbortSignal,
 ): Promise<LookupResult> {
   const prompt = textPrompt(lang, input.text, input.context, input.corrected);

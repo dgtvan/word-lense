@@ -1,5 +1,5 @@
 import type { TextInput } from '../pipeline';
-import type { LookupResult } from '../../shared/types';
+import type { Langs, LookupResult } from '../../shared/types';
 import { ProviderError, toProviderError } from '../errors';
 import { parseReply } from '../parse';
 import { RESULT_SCHEMA, imagePrompt, systemPrompt, textPrompt } from '../prompt';
@@ -129,7 +129,7 @@ async function ask(session: LMSession, input: unknown, signal: AbortSignal): Pro
 
 export async function builtinExplainImage(
   images: { selection: Blob; contextMarked: Blob },
-  langName: string,
+  langNames: Langs,
   langCode: string,
   signal: AbortSignal,
   allowDownload = false,
@@ -146,7 +146,7 @@ export async function builtinExplainImage(
           { type: 'image', value: images.selection },
           { type: 'text', value: 'Image 2 (surrounding area, selection outlined in red):' },
           { type: 'image', value: images.contextMarked },
-          { type: 'text', value: imagePrompt(langName, targetText) },
+          { type: 'text', value: imagePrompt(langNames, targetText) },
         ],
       },
     ],
@@ -156,13 +156,13 @@ export async function builtinExplainImage(
 
 export async function builtinExplainText(
   input: TextInput,
-  langName: string,
+  langNames: Langs,
   langCode: string,
   signal: AbortSignal,
   allowDownload = false,
 ): Promise<LookupResult> {
   const session = await baseSession(false, langCode, allowDownload);
-  return ask(session, textPrompt(langName, input.text, input.context, input.corrected), signal);
+  return ask(session, textPrompt(langNames, input.text, input.context, input.corrected), signal);
 }
 
 /** Creates (and if needed downloads) the model; must be called from a user click. */
