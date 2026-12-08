@@ -22,7 +22,7 @@ stores and the browser's built-in PDF viewer can't run extensions, so the circle
 - **Drag** over any area. The explanation appears next to the circle. Select another area to look up something else.
 - **Scroll** with the mouse wheel as usual while scanning.
 - **Esc** or click the circle again to stop. The page then works normally.
-- **Right-click and drag** the circle to move it. The position is the same on every site.
+- **Right-click and drag** the circle to move it. Each site remembers where you put it; Settings can reset every site.
 - Toolbar button: turn Word Lens off everywhere, or hide it on the current site.
 - Keyboard shortcut: **Alt+Shift+W** toggles scan mode (change it at `edge://extensions/shortcuts`).
 

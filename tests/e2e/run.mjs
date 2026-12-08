@@ -63,8 +63,11 @@ const server = http.createServer((req, res) => {
   res.writeHead(404);
   res.end();
 });
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${server.address().port}`;
+// Listens on every interface so the same pages are reachable under a second hostname.
+await new Promise((r) => server.listen(0, r));
+const port = server.address().port;
+const base = `http://127.0.0.1:${port}`;
+const otherHostBase = `http://localhost:${port}`;
 
 // ---- browser ------------------------------------------------------------------------------------
 const { context, sw, extId, browserVersion } = await launchExtension({ edge: useEdge, headless });
@@ -120,12 +123,33 @@ await step('right-drag moves the circle, without the page context menu, and it i
   assert.ok(Math.abs(a.x + 22 - 900) < 3 && Math.abs(a.y + 22 - 300) < 3, `circle at ${a.x},${a.y}`);
   assert.equal(await page.evaluate(() => window.pageContextMenus), 0);
   await page.waitForTimeout(300);
-  const pos = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.circlePosition);
-  assert.ok(Math.abs(pos.x - 900 / 1280) < 0.01, JSON.stringify(pos));
+  const saved = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.circlePositions);
+  assert.deepEqual(Object.keys(saved), ['127.0.0.1'], JSON.stringify(saved));
+  assert.ok(Math.abs(saved['127.0.0.1'].x - 900 / 1280) < 0.01, JSON.stringify(saved));
   await shot(page, '02-circle-moved.png');
 });
 
-await step('position is shared with other tabs', async () => {
+await step('another site keeps its own position', async () => {
+  const p2 = await context.newPage();
+  await p2.goto(`${otherHostBase}/page`);
+  const c2 = p2.locator('word-lens-root .circle');
+  await c2.waitFor();
+  const b = await c2.boundingBox();
+  assert.ok(Math.abs(b.x + 22 - 900) > 20, `other site should not use the first site's spot, was at ${b.x}`);
+  await p2.mouse.move(b.x + 22, b.y + 22);
+  await p2.mouse.down({ button: 'right' });
+  await p2.mouse.move(300, 200, { steps: 8 });
+  await p2.mouse.up({ button: 'right' });
+  await p2.waitForTimeout(300);
+  const saved = await sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings.circlePositions);
+  assert.deepEqual(Object.keys(saved).sort(), ['127.0.0.1', 'localhost'], JSON.stringify(saved));
+  assert.ok(Math.abs(saved.localhost.x - 300 / 1280) < 0.01, JSON.stringify(saved));
+  assert.ok(Math.abs(saved['127.0.0.1'].x - 900 / 1280) < 0.01, 'the first site moved too');
+  await p2.close();
+  assert.ok(Math.abs((await circle.boundingBox()).x + 22 - 900) < 3, 'the first tab circle moved');
+});
+
+await step('position is shared with other tabs on the same site', async () => {
   const p2 = await context.newPage();
   await p2.goto(`${base}/page?second`);
   const c2 = p2.locator('word-lens-root .circle');

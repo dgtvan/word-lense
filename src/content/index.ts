@@ -10,7 +10,7 @@ import {
 } from '../shared/geometry';
 import type { CaptureResponse, ContentRequest, TabMessage } from '../shared/messages';
 import { dropReleasedModifiers, firesWhileTyping, isModifier, keyName, sameShortcut, shortcutLabel } from '../shared/shortcut';
-import { DEFAULT_SETTINGS, isHiddenOn, withDefaults } from '../shared/storage';
+import { circlePositionFor, DEFAULT_SETTINGS, isHiddenOn, saveCirclePosition, withDefaults } from '../shared/storage';
 import type { LookupOutcome, Point, Rect, Settings } from '../shared/types';
 import { el, normalizeText, renderOutcome, type CardActions, type CardView } from './card';
 import { CIRCLE_SIZE, HOST_STYLE, LENS_ICON, RESIZE_ICON, SCAN_CURSOR, SHADOW_CSS, svgIcon } from './styles';
@@ -202,7 +202,7 @@ class WordLens {
       this.root.dataset.theme = this.settings.theme;
       this.circle.title = this.circleTitle();
       this.applyCardSize();
-      this.position = this.settings.circlePosition;
+      this.position = circlePositionFor(this.settings, location.hostname);
       this.layoutCircle();
     } else {
       this.unmount();
@@ -344,8 +344,12 @@ class WordLens {
     this.circle.classList.remove('dragging');
     if (this.circle.hasPointerCapture(e.pointerId)) this.circle.releasePointerCapture(e.pointerId);
     if (this.position) {
-      this.settings = { ...this.settings, circlePosition: this.position };
-      chrome.storage.local.set({ settings: this.settings }).catch(() => undefined);
+      const position = this.position;
+      this.settings = {
+        ...this.settings,
+        circlePositions: { ...this.settings.circlePositions, [location.hostname]: position },
+      };
+      saveCirclePosition(location.hostname, position).catch(() => undefined);
     }
   };
 

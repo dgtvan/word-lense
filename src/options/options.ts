@@ -525,8 +525,8 @@ async function init(): Promise<void> {
     await renderSites();
   });
   $('reset-position').addEventListener('click', async () => {
-    await updateSettings({ circlePosition: null });
-    $('reset-position').textContent = 'Position reset';
+    await updateSettings({ circlePositions: {} });
+    $('reset-position').textContent = 'Positions reset';
   });
 
   const commands = await chrome.commands.getAll();

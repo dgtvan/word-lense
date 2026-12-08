@@ -60,8 +60,11 @@ export interface Settings {
   scanTrigger: ScanTrigger;
   /** The key combination held for scan mode; see shared/shortcut.ts for the key names. */
   holdKeys: string[];
-  /** Circle centre as a fraction of the viewport (0..1), shared by all sites. Null = default spot. */
-  circlePosition: Point | null;
+  /**
+   * Where the circle sits on each site: hostname -> centre as a fraction of the viewport (0..1).
+   * A site with no entry of its own uses the default spot.
+   */
+  circlePositions: Record<string, Point>;
   /**
    * The largest the result card gets, in CSS pixels, as the reader last resized it; shared by all
    * sites. The card is smaller when its content is, and scrolls when the content is bigger. Null = default.

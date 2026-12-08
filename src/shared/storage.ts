@@ -1,5 +1,5 @@
 import { DEFAULT_SHORTCUT, validShortcut } from './shortcut';
-import type { Cooldowns, Profile, Settings } from './types';
+import type { Cooldowns, Point, Profile, Settings } from './types';
 
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   scanTrigger: 'click',
   holdKeys: DEFAULT_SHORTCUT,
-  circlePosition: null,
+  circlePositions: {},
   cardSize: null,
 };
 
@@ -27,10 +27,23 @@ export function defaultProfiles(): Profile[] {
   ];
 }
 
+function isPoint(value: unknown): value is Point {
+  const p = value as Point | undefined;
+  return !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+}
+
+/** Keeps only the hostnames whose stored point is usable. */
+function validPositions(stored: unknown): Record<string, Point> {
+  if (!stored || typeof stored !== 'object') return {};
+  return Object.fromEntries(Object.entries(stored).filter(([host, p]) => host && isPoint(p))) as Record<string, Point>;
+}
+
 /** Stored settings over the defaults, with anything unusable replaced by its default. */
 export function withDefaults(stored: unknown): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(stored as Partial<Settings> | undefined) };
-  return { ...s, holdKeys: validShortcut(s.holdKeys) };
+  // v1 kept one position for every site; it can't be attributed to a hostname, so it is dropped.
+  delete (s as { circlePosition?: unknown }).circlePosition;
+  return { ...s, holdKeys: validShortcut(s.holdKeys), circlePositions: validPositions(s.circlePositions) };
 }
 
 export async function getSettings(): Promise<Settings> {
@@ -60,6 +73,20 @@ export async function getCooldowns(): Promise<Cooldowns> {
 
 export async function saveCooldowns(cooldowns: Cooldowns): Promise<void> {
   await chrome.storage.session.set({ cooldowns });
+}
+
+/** Where the circle sits on this site, or null when the site has no saved spot. */
+export function circlePositionFor(settings: Settings, hostname: string): Point | null {
+  return settings.circlePositions[hostname] ?? null;
+}
+
+/** Saves the circle's spot for one site, keeping what other sites and other tabs have saved. */
+export async function saveCirclePosition(hostname: string, position: Point | null): Promise<Settings> {
+  const { circlePositions } = await getSettings();
+  const next = { ...circlePositions };
+  if (position) next[hostname] = position;
+  else delete next[hostname];
+  return updateSettings({ circlePositions: next });
 }
 
 export function isHiddenOn(settings: Settings, hostname: string): boolean {
