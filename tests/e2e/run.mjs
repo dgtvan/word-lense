@@ -649,6 +649,57 @@ await step('hiding the site removes the circle; showing it brings it back', asyn
   await circle.waitFor();
 });
 
+await step('right-clicking the circle offers "Hide it from this website"; removing the site in Settings shows it again', async () => {
+  const menu = page.locator('word-lens-root .menu');
+  const stored = () => sw.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
+  const before = await stored();
+  const spot = () => circle.evaluate((c) => [c.style.left, c.style.top]);
+  const at = await spot();
+  await circle.click({ button: 'right' });
+  await menu.waitFor({ state: 'visible' });
+  assert.equal((await menu.textContent()).trim(), 'Hide it from this website');
+  assert.deepEqual(await spot(), at, 'a right-click moved the circle');
+  await shot(page, '13-circle-menu.png');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await circle.click({ button: 'right' });
+  await menu.waitFor({ state: 'visible' });
+  await page.mouse.click(5, 5);
+  await menu.waitFor({ state: 'hidden' });
+  assert.deepEqual(await stored(), before, 'closing the menu changed the settings');
+  assert.equal(await page.evaluate(() => window.pageContextMenus), 0);
+
+  const sameSite = await context.newPage();
+  await sameSite.goto(`${base}/page?hidden`);
+  await sameSite.locator('word-lens-root .circle').waitFor();
+  await page.bringToFront();
+  await circle.click({ button: 'right' });
+  await menu.locator('button').click();
+  await page.locator('word-lens-root').waitFor({ state: 'detached' });
+  await sameSite.locator('word-lens-root').waitFor({ state: 'detached' });
+  await sameSite.close();
+  assert.deepEqual((await stored()).hiddenSites, ['127.0.0.1']);
+  await page.reload();
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('word-lens-root').count(), 0, 'the circle came back after a reload');
+
+  const other = await context.newPage();
+  await other.goto(`${otherHostBase}/page`);
+  await other.locator('word-lens-root .circle').waitFor();
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${extId}/options/options.html`);
+  await options.locator('#sites li', { hasText: '127.0.0.1' }).waitFor();
+  await options.locator('#site-input').fill('localhost:3000');
+  await options.locator('#add-site button').click();
+  await other.locator('word-lens-root').waitFor({ state: 'detached' });
+  await options.locator('#sites li', { hasText: 'localhost' }).locator('button').click();
+  await other.locator('word-lens-root .circle').waitFor();
+  await options.locator('#sites li', { hasText: '127.0.0.1' }).locator('button').click();
+  await circle.waitFor();
+  await options.close();
+  await other.close();
+});
+
 await step('turning Word Lens off removes the circle', async () => {
   await sw.evaluate(async () => {
     const { settings } = await chrome.storage.local.get('settings');

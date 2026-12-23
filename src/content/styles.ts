@@ -139,6 +139,16 @@ export const SHADOW_CSS = `
   100% { box-shadow: 0 0 0 14px rgba(37, 99, 235, 0), 0 4px 14px var(--shadow); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+.menu {
+  position: absolute; pointer-events: auto; padding: 4px; white-space: nowrap;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow);
+}
+.menu button {
+  display: block; width: 100%; padding: 7px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--fg);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
+
 .overlay { position: absolute; inset: 0; pointer-events: auto; cursor: var(--scan-cursor, default); background: transparent; }
 .overlay[hidden], .sel[hidden], .card[hidden], .hint[hidden] { display: none; }
 .hint {

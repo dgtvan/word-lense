@@ -89,6 +89,24 @@ export async function saveCirclePosition(hostname: string, position: Point | nul
   return updateSettings({ circlePositions: next });
 }
 
+/** Adds a site to the hidden list or takes it off, keeping what other tabs have saved. */
+export async function setSiteHidden(hostname: string, hidden: boolean): Promise<Settings> {
+  const sites = new Set((await getSettings()).hiddenSites);
+  if (hidden) sites.add(hostname);
+  else sites.delete(hostname);
+  return updateSettings({ hiddenSites: [...sites].sort() });
+}
+
+/** The hostname in what the reader typed (a hostname, host:port or full address), or '' if there is none. */
+export function siteFromInput(input: string): string {
+  const text = input.trim();
+  try {
+    return new URL(text.includes('://') ? text : `https://${text}`).hostname;
+  } catch {
+    return '';
+  }
+}
+
 export function isHiddenOn(settings: Settings, hostname: string): boolean {
   return settings.hiddenSites.includes(hostname);
 }

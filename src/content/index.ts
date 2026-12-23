@@ -10,13 +10,15 @@ import {
 } from '../shared/geometry';
 import type { CaptureResponse, ContentRequest, TabMessage } from '../shared/messages';
 import { dropReleasedModifiers, firesWhileTyping, isModifier, keyName, sameShortcut, shortcutLabel } from '../shared/shortcut';
-import { circlePositionFor, DEFAULT_SETTINGS, isHiddenOn, saveCirclePosition, withDefaults } from '../shared/storage';
+import { circlePositionFor, DEFAULT_SETTINGS, isHiddenOn, saveCirclePosition, setSiteHidden, withDefaults } from '../shared/storage';
 import type { LookupOutcome, Point, Rect, Settings } from '../shared/types';
 import { el, normalizeText, renderOutcome, type CardActions, type CardView } from './card';
 import { CIRCLE_SIZE, HOST_STYLE, LENS_ICON, RESIZE_ICON, SCAN_CURSOR, SHADOW_CSS, svgIcon } from './styles';
 
 const HOST_TAG = 'word-lens-root';
 const MIN_SELECTION = 5;
+/** A right press that moves less than this is a click (opens the menu), not a drag. */
+const DRAG_THRESHOLD = 5;
 /** How long the reader has to stop typing before the edited text is looked up. */
 const EDIT_DEBOUNCE_MS = 800;
 /** In hold-key mode the hint waits this long, so a quick shortcut like Ctrl+C doesn't flash it. */
@@ -52,6 +54,8 @@ class WordLens {
   private settings: Settings = DEFAULT_SETTINGS;
   private host: HTMLElement | null = null;
   private circle!: HTMLButtonElement;
+  /** The circle's right-click menu. */
+  private menu!: HTMLElement;
   private overlay!: HTMLElement;
   private hint!: HTMLElement;
   private sel!: HTMLElement;
@@ -73,7 +77,7 @@ class WordLens {
   private hintTimer: ReturnType<typeof setTimeout> | undefined;
   private requestSeq = 0;
   private position: Point | null = null;
-  private drag: { pointerId: number; dx: number; dy: number } | null = null;
+  private drag: { pointerId: number; dx: number; dy: number; start: Point; moved: boolean } | null = null;
   private selStart: (Point & { pointerId: number }) | null = null;
   /** The last captured area, kept so edited text is explained in the same page context. */
   private lastCapture: { captureId: string; selection: Rect; context: Rect; viewportWidth: number } | null = null;
@@ -127,6 +131,8 @@ class WordLens {
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('blur', this.onFocusLost);
+    window.addEventListener('blur', this.closeMenu);
+    window.addEventListener('pointerdown', this.onAnyPointerDown, true);
     document.addEventListener('visibilitychange', this.onFocusLost);
     window.addEventListener('scroll', this.onScroll, true);
     document.addEventListener('fullscreenchange', this.onPageToggle);
@@ -148,6 +154,8 @@ class WordLens {
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('blur', this.onFocusLost);
+    window.removeEventListener('blur', this.closeMenu);
+    window.removeEventListener('pointerdown', this.onAnyPointerDown, true);
     document.removeEventListener('visibilitychange', this.onFocusLost);
     window.removeEventListener('scroll', this.onScroll, true);
     document.removeEventListener('fullscreenchange', this.onPageToggle);
@@ -188,7 +196,7 @@ class WordLens {
 
   private circleTitle(): string {
     const start = this.holdMode() ? `hold ${this.keyLabel()} or click to scan` : 'click to scan';
-    return `Word Lens: ${start}, right-drag to move`;
+    return `Word Lens: ${start}, right-drag to move, right-click for more`;
   }
 
   private shouldShow(): boolean {
@@ -246,7 +254,17 @@ class WordLens {
     this.circle.type = 'button';
     this.circle.title = this.circleTitle();
     this.circle.setAttribute('aria-label', 'Word Lens: scan mode');
-    const root = el('div', 'root', this.overlay, this.card, this.circle);
+    const hide = el('button', '', 'Hide it from this website') as HTMLButtonElement;
+    hide.type = 'button';
+    hide.title = `Adds ${location.hostname} to the hidden sites. Remove it there, in Word Lens settings, to show the circle again.`;
+    hide.setAttribute('role', 'menuitem');
+    hide.addEventListener('click', this.hideOnThisSite);
+    this.menu = el('div', 'menu', hide);
+    this.menu.hidden = true;
+    this.menu.setAttribute('role', 'menu');
+    this.menu.setAttribute('aria-label', 'Word Lens');
+    this.menu.addEventListener('contextmenu', (e) => e.preventDefault());
+    const root = el('div', 'root', this.overlay, this.card, this.circle, this.menu);
     root.dataset.theme = this.settings.theme;
     const [hx, hy] = SCAN_CURSOR.hotspot;
     root.style.setProperty('--scan-cursor', `url("${chrome.runtime.getURL(SCAN_CURSOR.path)}") ${hx} ${hy}, default`);
@@ -260,7 +278,11 @@ class WordLens {
     this.circle.addEventListener('pointermove', this.onCirclePointerMove);
     this.circle.addEventListener('pointerup', this.onCirclePointerUp);
     this.circle.addEventListener('pointercancel', this.onCirclePointerUp);
-    this.circle.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.circle.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      // The mouse opens the menu on release (see onCirclePointerUp); this is the keyboard's menu key.
+      if (e.button !== 2) this.openMenu();
+    });
     this.circle.addEventListener('click', (e) => {
       if (e.button === 0) this.toggleScan();
     });
@@ -315,6 +337,7 @@ class WordLens {
     const r = this.circleRect();
     this.circle.style.left = `${r.x}px`;
     this.circle.style.top = `${r.y}px`;
+    this.layoutMenu();
     this.layoutCard();
   }
 
@@ -322,13 +345,18 @@ class WordLens {
     if (e.button !== 2) return;
     e.preventDefault();
     const r = this.circle.getBoundingClientRect();
-    this.drag = { pointerId: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+    this.drag = { pointerId: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, start: { x: e.clientX, y: e.clientY }, moved: false };
     this.circle.setPointerCapture(e.pointerId);
-    this.circle.classList.add('dragging');
   };
 
   private onCirclePointerMove = (e: PointerEvent): void => {
     if (!this.drag || e.pointerId !== this.drag.pointerId) return;
+    if (!this.drag.moved) {
+      const { start } = this.drag;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
+      this.drag.moved = true;
+      this.circle.classList.add('dragging');
+    }
     const x = e.clientX - this.drag.dx + CIRCLE_SIZE / 2;
     const y = e.clientY - this.drag.dy + CIRCLE_SIZE / 2;
     this.position = {
@@ -340,9 +368,14 @@ class WordLens {
 
   private onCirclePointerUp = (e: PointerEvent): void => {
     if (!this.drag || e.pointerId !== this.drag.pointerId) return;
+    const { moved } = this.drag;
     this.drag = null;
     this.circle.classList.remove('dragging');
     if (this.circle.hasPointerCapture(e.pointerId)) this.circle.releasePointerCapture(e.pointerId);
+    if (!moved) {
+      if (e.type === 'pointerup') this.openMenu();
+      return;
+    }
     if (this.position) {
       const position = this.position;
       this.settings = {
@@ -351,6 +384,39 @@ class WordLens {
       };
       saveCirclePosition(location.hostname, position).catch(() => undefined);
     }
+  };
+
+  // ---- circle menu ----------------------------------------------------------------------------
+
+  private openMenu(): void {
+    if (!this.host) return;
+    this.menu.hidden = false;
+    this.layoutMenu();
+    this.menu.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  private closeMenu = (): void => {
+    if (this.host) this.menu.hidden = true;
+  };
+
+  private layoutMenu(): void {
+    if (this.menu.hidden) return;
+    const { width, height } = this.menu.getBoundingClientRect();
+    const pos = placeCard(this.circleRect(), { width, height }, innerWidth, innerHeight, 8);
+    this.menu.style.left = `${pos.x}px`;
+    this.menu.style.top = `${pos.y}px`;
+  }
+
+  private onAnyPointerDown = (e: PointerEvent): void => {
+    if (this.host && !e.composedPath().includes(this.menu)) this.closeMenu();
+  };
+
+  /** Adds the site to the hidden list; the storage change then removes the circle in every tab on it. */
+  private hideOnThisSite = (): void => {
+    this.closeMenu();
+    setSiteHidden(location.hostname, true).catch(() => {
+      if (!extensionAlive()) this.destroy();
+    });
   };
 
   // ---- scan mode ------------------------------------------------------------------------------
@@ -467,6 +533,13 @@ class WordLens {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.host && !this.menu.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeMenu();
+      this.circle.focus({ preventScroll: true });
+      return;
+    }
     // Esc inside the editable text undoes the edit; the field handles it.
     if (e.key === 'Escape' && this.activeEditable()) return;
     if (e.key === 'Escape' && this.scanning) {

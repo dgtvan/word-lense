@@ -23,7 +23,9 @@ stores and the browser's built-in PDF viewer can't run extensions, so the circle
 - **Scroll** with the mouse wheel as usual while scanning.
 - **Esc** or click the circle again to stop. The page then works normally.
 - **Right-click and drag** the circle to move it. Each site remembers where you put it; Settings can reset every site.
-- Toolbar button: turn Word Lens off everywhere, or hide it on the current site.
+- **Right-click** the circle and choose **Hide it from this website** to stop showing it on that site. To bring it
+  back, remove the site from Settings → Where it shows → Hidden on these sites (you can also add sites there by hand).
+- Toolbar button: turn Word Lens off everywhere, or hide or show it on the current site (the same list).
 - Keyboard shortcut: **Alt+Shift+W** toggles scan mode (change it at `edge://extensions/shortcuts`).
 
 ## AI profiles

@@ -1,5 +1,5 @@
 import { shortcutLabel } from '../shared/shortcut';
-import { getSettings, updateSettings } from '../shared/storage';
+import { getSettings, isHiddenOn, setSiteHidden, updateSettings } from '../shared/storage';
 import type { TabMessage } from '../shared/messages';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -20,9 +20,9 @@ async function init(): Promise<void> {
   const render = async () => {
     const s = await getSettings();
     enabled.checked = s.enabled;
-    site.checked = !!host && !s.hiddenSites.includes(host);
+    site.checked = !!host && !isHiddenOn(s, host);
     site.disabled = !host || !s.enabled;
-    scan.disabled = !host || !s.enabled || s.hiddenSites.includes(host);
+    scan.disabled = !host || !s.enabled || isHiddenOn(s, host);
     $('how-start').textContent =
       s.scanTrigger === 'hold' ? `Hold ${shortcutLabel(s.holdKeys)} and drag to scan` : 'Click the circle to scan';
   };
@@ -42,11 +42,7 @@ async function init(): Promise<void> {
     await render();
   });
   site.addEventListener('change', async () => {
-    const s = await getSettings();
-    const hidden = new Set(s.hiddenSites);
-    if (site.checked) hidden.delete(host);
-    else hidden.add(host);
-    await updateSettings({ hiddenSites: [...hidden].sort() });
+    await setSiteHidden(host, !site.checked);
     await render();
   });
   scan.addEventListener('click', async () => {

@@ -12,6 +12,8 @@ import {
   getSettings,
   newId,
   saveProfiles,
+  setSiteHidden,
+  siteFromInput,
   updateSettings,
 } from '../shared/storage';
 import { firesWhileTyping, keyName, normalizeShortcut, shortcutLabel, type Shortcut } from '../shared/shortcut';
@@ -431,7 +433,7 @@ async function renderSites(): Promise<void> {
       rm.textContent = '×';
       rm.title = `Show on ${host} again`;
       rm.addEventListener('click', async () => {
-        await updateSettings({ hiddenSites: (await getSettings()).hiddenSites.filter((h) => h !== host) });
+        await setSiteHidden(host, false);
         await renderSites();
       });
       li.append(rm);
@@ -512,15 +514,9 @@ async function init(): Promise<void> {
   $<HTMLFormElement>('add-site').addEventListener('submit', async (e) => {
     e.preventDefault();
     const inputEl = $<HTMLInputElement>('site-input');
-    let host = inputEl.value.trim().toLowerCase();
-    try {
-      if (host.includes('/')) host = new URL(host.includes('://') ? host : `https://${host}`).hostname;
-    } catch {
-      return;
-    }
+    const host = siteFromInput(inputEl.value);
     if (!host) return;
-    const s = await getSettings();
-    await updateSettings({ hiddenSites: [...new Set([...s.hiddenSites, host])].sort() });
+    await setSiteHidden(host, true);
     inputEl.value = '';
     await renderSites();
   });
